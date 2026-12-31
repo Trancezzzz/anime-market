@@ -42,6 +42,8 @@ The official default marketplace (`5rahim/seanime-extensions/marketplace.json`) 
 - **Dynamic config forms** generated from each manifest's `userConfig.fields` (Seanime's `text` / `switch` / `select`, string values)
 - **Install tracking** + per-extension config saved in `localStorage`; copy or download config JSON in Seanime's `user-config` request shape
 - **Use in Seanime** panel with copyable Marketplace URL and Repository URL
+- **Local Seanime server connection** — auto-detects `127.0.0.1:43211` through the Node backend, reflects real installed state, installs/uninstalls in Seanime, pushes config to Seanime, and explains iOS (Server app / Tenji) setups
+- **LAN binding** (`0.0.0.0` + printed LAN URLs) so the app can be opened from an iPhone on the same Wi-Fi
 - **Add any extension** by manifest URL (validated, persisted to `data/user-extensions.json` server-side or `localStorage` on static hosting)
 - **TorBox API key input** — verified against `https://api.torbox.app/v1/api/user/me`, shows account details (plan, expiry, etc.), reveal/hide key, disconnect. The key is stored only in your browser.
 
@@ -58,7 +60,28 @@ npm run build
 npm start
 ```
 
-Open <http://localhost:5173>.
+Open <http://localhost:5173>. The server listens on `0.0.0.0` by default and prints LAN URLs (e.g. `http://192.168.1.50:5173`) so an iPhone on the same Wi-Fi can open the app in Safari.
+
+### Local Seanime server integration
+
+When the Node backend is running, Anime Market auto-detects a Seanime server and proxies extension actions to it through the server side (avoiding CORS and the trusted-local-origin guard):
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `HOST` | `0.0.0.0` | Bind address (set `127.0.0.1` for local-only) |
+| `PORT` | `5173` | Anime Market port |
+| `SEANIME_URL` | `http://127.0.0.1:43211` | Running Seanime server (desktop, or Server (Mobile) app) |
+| `SEANIME_PASSWORD` | *(empty)* | Seanime server password if set (sent as `X-Seanime-Token: sha256(password)`) |
+
+When connected, the UI shows **Connected · vX.Y.Z**, the Installed tab reflects what is actually installed in Seanime (`POST /api/v1/extensions/all`), the detail modal button becomes **Install in Seanime / Uninstall from Seanime** (`/api/v1/extensions/external/install` / `uninstall`), and **Save + push to Seanime** posts values to `/api/v1/extensions/user-config`. This works for Seanime desktop and for the **Seanime Server (Mobile) app on iOS/Android** (which runs at `127.0.0.1:43211` on the device).
+
+### iOS
+
+- **Standalone Seanime Server (Mobile) app on iPhone/iPad:** start the server, open its local web UI / client, then set **Extensions → Marketplace → repository URL** to the Marketplace raw URL above. The catalog loads directly from GitHub — no PC or local backend required.
+- **PC Seanime server + Tenji on iPhone:** run `npm run dev` on the PC (binds `0.0.0.0`) and open the printed LAN URL in iPhone Safari; installs and config saves are proxied to the PC's Seanime server.
+- **TorBox on iOS:** means nothing extra here — Seanime has TorBox built in under Settings → Debrid (use your API key there). The TorBox panel on the static Pages build only stores the key locally; live verification needs the Node backend.
+
+> On the static GitHub Pages build, the catalog, config editor and install tracking all work in the browser (manifests are fetched directly — both sources allow CORS); the **Local Seanime server** card shows "Static build" and installs are local-only. **TorBox key verification** also needs the Node backend because TorBox only sends CORS headers to `torbox.app` origins; on Pages the key is saved locally and marked unverified.
 
 ## API
 
@@ -69,5 +92,11 @@ Open <http://localhost:5173>.
 | `DELETE` | `/api/extensions` | Remove a user-added extension `{ "manifestURI": "https://..." }` |
 | `POST` | `/api/extensions/refresh` | Clear manifest cache (all or one URL) |
 | `POST` | `/api/torbox/verify` | Verify a TorBox key `{ "apiKey": "..." }` |
+| `GET` | `/api/seanime/status` | Proxy Seanime `/api/v1/status` (reachability, version, user) |
+| `GET` | `/api/seanime/extensions` | List installed / disabled / invalid extensions from Seanime |
+| `POST` | `/api/seanime/install` | Install in Seanime `{ "id": "nyaa" }` or `{ "manifestURI": "..." }` |
+| `POST` | `/api/seanime/uninstall` | Uninstall from Seanime `{ "id": "nyaa" }` |
+| `GET` | `/api/seanime/config/:id` | Read Seanime user config for an extension |
+| `POST` | `/api/seanime/config` | Save user config in Seanime `{ "id", "version", "values" }` |
 | `GET` | `/marketplace.json` | Seanime-compatible marketplace catalog |
 | `GET` | `/repository.json` | Seanime-compatible repository (`{ "urls": [...] }`) |

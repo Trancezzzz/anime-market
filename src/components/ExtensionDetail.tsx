@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConfigField, Extension, ExtensionConfig } from "../types";
 import { ExtIcon } from "./ExtIcon";
 import { prettyType } from "./ExtensionCard";
@@ -7,9 +7,11 @@ interface Props {
   ext: Extension;
   installed: boolean;
   config: ExtensionConfig;
+  serverConnected?: boolean;
+  busy?: boolean;
   onClose: () => void;
-  onToggleInstall: () => void;
-  onSaveConfig: (values: ExtensionConfig) => void;
+  onToggleInstall: () => void | Promise<void>;
+  onSaveConfig: (values: ExtensionConfig) => Promise<{ ok: boolean; error?: string }> | void;
   onRemove?: () => void;
   onToast: (msg: string) => void;
 }
@@ -55,6 +57,8 @@ export function ExtensionDetail({
   ext,
   installed,
   config,
+  serverConnected = false,
+  busy = false,
   onClose,
   onToggleInstall,
   onSaveConfig,
@@ -63,6 +67,7 @@ export function ExtensionDetail({
 }: Props) {
   const [values, setValues] = useState<ExtensionConfig>(() => buildInitialConfig(ext, config));
   const [showOutput, setShowOutput] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setValues(buildInitialConfig(ext, config));
@@ -112,9 +117,18 @@ export function ExtensionDetail({
     onToast("Config downloaded");
   }
 
-  function save() {
-    onSaveConfig(values);
-    onToast("Configuration saved");
+  async function save() {
+    setSaving(true);
+    try {
+      const result = await onSaveConfig(values);
+      if (result && !result.ok) {
+        onToast(result.error || "Saved in browser, but Seanime rejected the config");
+      } else {
+        onToast(serverConnected ? "Saved to browser + Seanime" : "Configuration saved");
+      }
+    } finally {
+      setSaving(false);
+    }
   }
 
   function set(name: string, value: string) {
@@ -239,8 +253,8 @@ export function ExtensionDetail({
           {fields.length > 0 && (
             <>
               <div className="detail-form-actions">
-                <button className="btn btn-primary" onClick={save}>
-                  Save configuration
+                <button className="btn btn-primary" onClick={save} disabled={saving}>
+                  {saving ? "Saving…" : serverConnected ? "Save + push to Seanime" : "Save configuration"}
                 </button>
                 <button className="btn btn-ghost" onClick={() => setShowOutput((s) => !s)}>
                   {showOutput ? "Hide JSON" : "View JSON"}
@@ -250,9 +264,9 @@ export function ExtensionDetail({
                 </button>
               </div>
               <p className="detail-config-hint">
-                Config values are stored in the same shape Seanime's{" "}
-                <code>POST /api/v1/extensions/user-config</code> expects — copy the same values
-                into the extension's config panel in Seanime after installing it.
+                {serverConnected
+                  ? "Saved locally and pushed straight into your connected Seanime server via POST /api/v1/extensions/user-config."
+                  : "Config values use the same shape Seanime's POST /api/v1/extensions/user-config expects — copy them into the extension's config panel in Seanime, or connect a local server to push them automatically."}
               </p>
             </>
           )}
@@ -273,8 +287,17 @@ export function ExtensionDetail({
           <button
             className={`btn ${installed ? "btn-installed" : "btn-primary"}`}
             onClick={onToggleInstall}
+            disabled={busy}
           >
-            {installed ? "Installed ✓" : "Mark as installed"}
+            {busy
+              ? "Talking to Seanime…"
+              : serverConnected
+              ? installed
+                ? "Uninstall from Seanime"
+                : "Install in Seanime"
+              : installed
+              ? "Installed ✓"
+              : "Mark as installed"}
           </button>
         </footer>
       </div>

@@ -257,6 +257,144 @@ export async function removeExtension(url: string): Promise<{ ok: boolean; error
   return { ok: true };
 }
 
+/* ----------------------------- torbox verify ---------------------------- */
+
+export interface SeanimeStatus {
+  available: boolean; // the Anime Market Node backend exposes /api/seanime
+  reachable: boolean; // a Seanime server answered
+  serverUrl?: string;
+  version?: string;
+  versionName?: string;
+  serverHasPassword?: boolean;
+  passwordConfigured?: boolean;
+  os?: string;
+  clientDevice?: string;
+  serverReady?: boolean;
+  user?: string | null;
+  error?: string;
+}
+
+export interface SeanimeExtension {
+  id: string;
+  name: string;
+  version: string;
+  type: string;
+  author?: string;
+  manifestURI?: string;
+  description?: string;
+}
+
+export interface SeanimeInstalled {
+  extensions: SeanimeExtension[];
+  disabled: SeanimeExtension[];
+  invalid: SeanimeExtension[];
+}
+
+async function jsonFetch(url: string, init?: RequestInit): Promise<any> {
+  const res = await fetch(url, init);
+  const ct = res.headers.get("content-type") || "";
+  if (!ct.includes("json")) return { __nonJson: true, ok: res.ok, status: res.status };
+  const data = await res.json().catch(() => ({}));
+  return { ...data, __ok: res.ok, __status: res.status };
+}
+
+export async function getSeanimeStatus(): Promise<SeanimeStatus> {
+  try {
+    const data = await jsonFetch(`${BASE}api/seanime/status`, { headers: { Accept: "application/json" } });
+    if (data.__nonJson) {
+      return {
+        available: false,
+        reachable: false,
+        error: "Direct local-server control needs the Node backend (run `npm run dev` locally instead of the static Pages build).",
+      };
+    }
+    return {
+      available: true,
+      reachable: Boolean(data.reachable),
+      serverUrl: data.serverUrl,
+      version: data.version,
+      versionName: data.versionName,
+      serverHasPassword: data.serverHasPassword,
+      passwordConfigured: data.passwordConfigured,
+      os: data.os,
+      clientDevice: data.clientDevice,
+      serverReady: data.serverReady,
+      user: data.user,
+      error: data.error,
+    };
+  } catch {
+    return { available: false, reachable: false, error: "Backend unavailable" };
+  }
+}
+
+export async function getSeanimeInstalled(): Promise<SeanimeInstalled | null> {
+  try {
+    const data = await jsonFetch(`${BASE}api/seanime/extensions`, { headers: { Accept: "application/json" } });
+    if (data.__nonJson || !data.__ok) return null;
+    return {
+      extensions: data.extensions || [],
+      disabled: data.disabled || [],
+      invalid: data.invalid || [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface SeanimeActionResult {
+  ok: boolean;
+  error?: string;
+}
+
+export async function seanimeInstall(id: string): Promise<SeanimeActionResult> {
+  try {
+    const data = await jsonFetch(`${BASE}api/seanime/install`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    if (data.__nonJson) return { ok: false, error: "Local server proxy unavailable" };
+    if (!data.__ok) return { ok: false, error: data.error || "Seanime could not install this extension" };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Could not reach local server" };
+  }
+}
+
+export async function seanimeUninstall(id: string): Promise<SeanimeActionResult> {
+  try {
+    const data = await jsonFetch(`${BASE}api/seanime/uninstall`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    if (data.__nonJson) return { ok: false, error: "Local server proxy unavailable" };
+    if (!data.__ok) return { ok: false, error: data.error || "Seanime could not uninstall this extension" };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Could not reach local server" };
+  }
+}
+
+export async function seanimeSaveConfig(
+  id: string,
+  version: number,
+  values: Record<string, string>
+): Promise<SeanimeActionResult> {
+  try {
+    const data = await jsonFetch(`${BASE}api/seanime/config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, version, values }),
+    });
+    if (data.__nonJson) return { ok: false, error: "Local server proxy unavailable" };
+    if (!data.__ok) return { ok: false, error: data.error || "Seanime rejected this configuration" };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Could not reach local server" };
+  }
+}
+
 /* ------------------------------ torbox verify ---------------------------- */
 
 export async function verifyTorBoxKey(apiKey: string): Promise<VerifyResult> {

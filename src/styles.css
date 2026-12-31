@@ -836,6 +836,28 @@ a {
   font-weight: 600;
 }
 
+.connect-server-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.connect-card code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--violet-soft);
+}
+
+.connect-ios {
+  grid-column: 1 / -1;
+}
+
+.connect-ios p + p {
+  margin-top: 2px;
+}
+
 .connect-url {
   display: flex;
   align-items: center;
@@ -1497,6 +1519,10 @@ a {
   .steps,
   .connect-grid {
     grid-template-columns: 1fr;
+  }
+
+  .connect-ios {
+    grid-column: auto;
   }
 
   .topbar {

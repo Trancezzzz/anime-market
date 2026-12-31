@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Extension, ExtensionConfig, TorBoxState } from "./types";
 import { store } from "./lib/storage";
-import { addExtension as apiAddExtension, loadCatalog, removeExtension as apiRemoveExtension, verifyTorBoxKey } from "./lib/api";
+import {
+  addExtension as apiAddExtension,
+  getSeanimeInstalled,
+  getSeanimeStatus,
+  loadCatalog,
+  removeExtension as apiRemoveExtension,
+  seanimeInstall,
+  seanimeSaveConfig,
+  seanimeUninstall,
+  verifyTorBoxKey,
+  type SeanimeStatus,
+} from "./lib/api";
 import { ExtensionCard, prettyType } from "./components/ExtensionCard";
 import { ExtensionDetail } from "./components/ExtensionDetail";
 import { TorBoxModal } from "./components/TorBoxModal";
@@ -41,6 +52,8 @@ export default function App() {
     error: null,
   });
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [seanime, setSeanime] = useState<SeanimeStatus | null>(null);
+  const [seanimeBusy, setSeanimeBusy] = useState<string | null>(null);
   const toastId = useRef(0);
 
   const toast = useCallback((text: string) => {
@@ -68,23 +81,74 @@ export default function App() {
     loadExtensions();
   }, [loadExtensions]);
 
+  /* -------------------------- local Seanime server -------------------------- */
+
+  const syncSeanime = useCallback(async (announce = false) => {
+    const status = await getSeanimeStatus();
+    setSeanime(status);
+    if (status.reachable) {
+      const remote = await getSeanimeInstalled();
+      if (remote) {
+        const next: Record<string, boolean> = {};
+        for (const e of remote.extensions) next[e.id] = true;
+        setInstalled(next);
+        store.setInstalled(next);
+      }
+      if (announce) toast(`Connected to Seanime ${status.version || ""}`.trim());
+      return status;
+    }
+    if (announce) toast(status.error || "Seanime server not reachable");
+    return status;
+  }, [toast]);
+
+  useEffect(() => {
+    syncSeanime();
+  }, [syncSeanime]);
+
   /* ----------------------------- install ----------------------------- */
 
-  function toggleInstall(id: string) {
+  async function toggleInstall(id: string) {
+    if (seanime?.reachable) {
+      const wasInstalled = Boolean(installed[id]);
+      setSeanimeBusy(id);
+      const result = wasInstalled ? await seanimeUninstall(id) : await seanimeInstall(id);
+      setSeanimeBusy(null);
+      if (!result.ok) {
+        toast(result.error || "Seanime request failed");
+        return;
+      }
+      setInstalled((prev) => {
+        const next = { ...prev, [id]: !wasInstalled };
+        store.setInstalled(next);
+        return next;
+      });
+      toast(wasInstalled ? "Uninstalled from Seanime" : "Installed in Seanime");
+      return;
+    }
+
     setInstalled((prev) => {
       const next = { ...prev, [id]: !prev[id] };
       store.setInstalled(next);
-      toast(next[id] ? "Extension installed" : "Extension uninstalled");
+      toast(next[id] ? "Marked as installed" : "Marked as not installed");
       return next;
     });
   }
 
-  function saveConfig(id: string, values: ExtensionConfig) {
+  async function saveConfig(id: string, values: ExtensionConfig): Promise<{ ok: boolean; error?: string }> {
     setConfigs((prev) => {
       const next = { ...prev, [id]: values };
       store.setConfigs(next);
       return next;
     });
+
+    if (seanime?.reachable) {
+      const ext = extensions.find((e) => e.id === id);
+      const version = Number(ext?.userConfig?.version ?? 1) || 1;
+      const result = await seanimeSaveConfig(id, version, values);
+      if (!result.ok) return { ok: false, error: result.error || "Saved in browser, but Seanime rejected the config" };
+      return { ok: true };
+    }
+    return { ok: true };
   }
 
   async function addExtension(url: string) {
@@ -456,6 +520,73 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            <div className="connect-card connect-server">
+              <div className="connect-server-head">
+                <span className="connect-kicker">Local Seanime server</span>
+                <span
+                  className={`status-pill ${
+                    seanime?.reachable ? "status-ok" : seanime?.available ? "status-off" : "status-off"
+                  }`}
+                >
+                  <span className="pulse" />
+                  {seanime?.reachable
+                    ? `Connected${seanime.version ? ` · v${seanime.version}` : ""}`
+                    : seanime === null
+                    ? "Checking…"
+                    : seanime.available
+                    ? "Not detected"
+                    : "Static build"}
+                </span>
+              </div>
+              {seanime?.reachable ? (
+                <p>
+                  Connected to <code>{seanime.serverUrl}</code>
+                  {seanime.user ? ` as ${seanime.user}` : ""}. Install buttons and config saves go
+                  straight into Seanime through the local backend proxy — no copy-paste needed.
+                </p>
+              ) : seanime?.available ? (
+                <p>
+                  The local backend is running, but no Seanime server answered at{" "}
+                  <code>{seanime.serverUrl}</code>. Start Seanime (desktop or iOS Server app), then
+                  reconnect. Use <code>SEANIME_URL</code> and <code>SEANIME_PASSWORD</code> env vars
+                  if it runs elsewhere or is password-protected.
+                </p>
+              ) : (
+                <p>
+                  This Pages build is static, so direct installs into Seanime need the Node backend.
+                  Run <code>npm run dev</code> on your PC (or the machine running Seanime) and open
+                  the app from there — it auto-detects Seanime at <code>127.0.0.1:43211</code>.
+                </p>
+              )}
+              <div className="connect-url">
+                <code>{seanime?.serverUrl || "http://127.0.0.1:43211"}</code>
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => syncSeanime(true)}
+                  disabled={!seanime?.available}
+                >
+                  {seanime?.reachable ? "Refresh" : "Reconnect"}
+                </button>
+              </div>
+            </div>
+
+            <div className="connect-card connect-ios">
+              <span className="connect-kicker">iOS · Seanime Server (Mobile) & Tenji</span>
+              <p>
+                <strong>Server app on iPhone/iPad:</strong> start the server, open the local web UI
+                at <code>127.0.0.1:43211</code> (or open Client), then go to Extensions → Marketplace
+                → change repository URL and paste the Marketplace URL above. It fetches this catalog
+                directly, so nothing else is needed.
+              </p>
+              <p>
+                <strong>PC server + Tenji on iPhone:</strong> run <code>npm run dev</code> on the PC
+                (it listens on all interfaces) and open the LAN URL it prints — e.g.{" "}
+                <code>http://192.168.x.x:5173</code> — in iPhone Safari. From there, installs and
+                config saves land on the PC's Seanime server. For TorBox, keep the key in Seanime's
+                own Debrid settings or verify it here.
+              </p>
+            </div>
           </div>
         </section>
 
@@ -500,6 +631,8 @@ export default function App() {
           ext={detailExt}
           installed={Boolean(installed[detailExt.id])}
           config={configs[detailExt.id] || {}}
+          serverConnected={Boolean(seanime?.reachable)}
+          busy={seanimeBusy === detailExt.id}
           onClose={() => setDetailId(null)}
           onToggleInstall={() => toggleInstall(detailExt.id)}
           onSaveConfig={(values) => saveConfig(detailExt.id, values)}

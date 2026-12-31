@@ -1,11 +1,25 @@
 import express from "express";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isProd = process.env.NODE_ENV === "production";
 const PORT = Number(process.env.PORT || 5173);
+// Bind on all interfaces by default so an iPhone on the same Wi-Fi can open the
+// app at http://<pc-lan-ip>:5173 (set HOST=127.0.0.1 to keep it local-only).
+const HOST = process.env.HOST || "0.0.0.0";
+
+// Optional integration with a running Seanime server (desktop app, or the
+// Seanime Server (Mobile) app on iOS/Android which listens on 127.0.0.1:43211).
+const SEANIME_URL = (process.env.SEANIME_URL || "http://127.0.0.1:43211").replace(/\/+$/, "");
+const SEANIME_PASSWORD = process.env.SEANIME_PASSWORD || "";
+// Seanime's UI authenticates with sha256(password) in X-Seanime-Token.
+const SEANIME_TOKEN = SEANIME_PASSWORD
+  ? crypto.createHash("sha256").update(SEANIME_PASSWORD).digest("hex")
+  : "";
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
@@ -232,6 +246,191 @@ app.post("/api/torbox/verify", async (req, res) => {
 });
 
 /* ------------------------------------------------------------------ */
+/*  Local Seanime server proxy                                         */
+/* ------------------------------------------------------------------ */
+
+function seanimeOrigin() {
+  try {
+    return new URL(SEANIME_URL).origin;
+  } catch {
+    return SEANIME_URL;
+  }
+}
+
+async function seanimeRequest(pathname, { method = "GET", body, timeout = 25000 } = {}) {
+  const origin = seanimeOrigin();
+  const headers = {
+    Accept: "application/json",
+    // Seanime only allows privileged extension management from a trusted
+    // local origin or with a server password. Server-side we can present both.
+    Origin: origin,
+    Referer: `${origin}/`,
+  };
+  if (SEANIME_TOKEN) headers["X-Seanime-Token"] = SEANIME_TOKEN;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch(`${SEANIME_URL}${pathname}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* non-JSON */
+    }
+    return { ok: res.ok, status: res.status, json, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function seanimeError(result, fallback) {
+  const msg = result?.json?.error || result?.json?.message || fallback;
+  return { error: String(msg), status: result?.status || 502 };
+}
+
+app.get("/api/seanime/status", async (_req, res) => {
+  try {
+    const result = await seanimeRequest("/api/v1/status", { timeout: 5000 });
+    if (!result.ok || !result.json) {
+      return res.json({ reachable: false, serverUrl: SEANIME_URL, error: seanimeError(result, "Seanime did not respond").error });
+    }
+    const d = result.json.data || {};
+    res.json({
+      reachable: true,
+      serverUrl: SEANIME_URL,
+      version: d.version || "",
+      versionName: d.versionName || "",
+      serverHasPassword: Boolean(d.serverHasPassword),
+      passwordConfigured: Boolean(SEANIME_PASSWORD),
+      os: d.os || "",
+      clientDevice: d.clientDevice || "",
+      serverReady: d.serverReady !== false,
+      user: d.user?.viewer?.name || null,
+    });
+  } catch (err) {
+    res.json({
+      reachable: false,
+      serverUrl: SEANIME_URL,
+      error:
+        err?.name === "AbortError"
+          ? "Seanime server timed out"
+          : `Could not reach Seanime at ${SEANIME_URL}. Is the server running?`,
+    });
+  }
+});
+
+app.get("/api/seanime/extensions", async (_req, res) => {
+  try {
+    const result = await seanimeRequest("/api/v1/extensions/all", { method: "POST", body: {} });
+    if (!result.ok) return res.status(result.status || 502).json(seanimeError(result, "Could not list Seanime extensions"));
+    const d = result.json?.data || {};
+    const slim = (list) =>
+      (list || []).map((e) => ({
+        id: e.id,
+        name: e.name,
+        version: e.version,
+        type: e.type,
+        author: e.author,
+        manifestURI: e.manifestURI,
+        description: e.description,
+      }));
+    res.json({
+      extensions: slim(d.extensions),
+      disabled: slim(d.disabledExtensions),
+      invalid: slim(d.invalidExtensions),
+    });
+  } catch (err) {
+    res.status(502).json({ error: err?.name === "AbortError" ? "Seanime request timed out" : "Could not reach Seanime server" });
+  }
+});
+
+app.post("/api/seanime/install", async (req, res) => {
+  const manifestURI = typeof req.body?.manifestURI === "string" ? req.body.manifestURI.trim() : "";
+  const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
+  try {
+    let target = manifestURI;
+    if (!target && id) {
+      // Install by extension id: look up its manifestURI in our catalog.
+      const entry = [...BUILTIN_MANIFESTS, ...readUserManifests()];
+      for (const url of entry) {
+        try {
+          const m = await fetchManifest(url);
+          if (m.id === id) {
+            target = url;
+            break;
+          }
+        } catch {
+          /* skip */
+        }
+      }
+    }
+    if (!target) return res.status(400).json({ error: "manifestURI or id is required" });
+    const result = await seanimeRequest("/api/v1/extensions/external/install", {
+      method: "POST",
+      body: { manifestUri: target },
+    });
+    if (!result.ok) return res.status(result.status || 502).json(seanimeError(result, "Seanime could not install this extension"));
+    res.json({ ok: true, data: result.json?.data ?? true });
+  } catch (err) {
+    res.status(502).json({ error: err?.name === "AbortError" ? "Seanime install timed out" : "Could not reach Seanime server" });
+  }
+});
+
+app.post("/api/seanime/uninstall", async (req, res) => {
+  const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
+  if (!id) return res.status(400).json({ error: "id is required" });
+  try {
+    const result = await seanimeRequest("/api/v1/extensions/external/uninstall", {
+      method: "POST",
+      body: { id },
+    });
+    if (!result.ok) return res.status(result.status || 502).json(seanimeError(result, "Seanime could not uninstall this extension"));
+    res.json({ ok: true, data: result.json?.data ?? true });
+  } catch (err) {
+    res.status(502).json({ error: err?.name === "AbortError" ? "Seanime uninstall timed out" : "Could not reach Seanime server" });
+  }
+});
+
+app.get("/api/seanime/config/:id", async (req, res) => {
+  try {
+    const result = await seanimeRequest(`/api/v1/extensions/user-config/${encodeURIComponent(req.params.id)}`);
+    if (!result.ok) return res.status(result.status || 502).json(seanimeError(result, "Could not read Seanime user config"));
+    res.json({ ok: true, data: result.json?.data ?? null });
+  } catch (err) {
+    res.status(502).json({ error: err?.name === "AbortError" ? "Seanime request timed out" : "Could not reach Seanime server" });
+  }
+});
+
+app.post("/api/seanime/config", async (req, res) => {
+  const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
+  const version = Number(req.body?.version);
+  const values = req.body?.values && typeof req.body.values === "object" ? req.body.values : null;
+  if (!id || !values || !Number.isFinite(version)) {
+    return res.status(400).json({ error: "id, version and values are required" });
+  }
+  // Seanime stores every config value as a string.
+  const stringValues = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, String(v)]));
+  try {
+    const result = await seanimeRequest("/api/v1/extensions/user-config", {
+      method: "POST",
+      body: { id, version, values: stringValues },
+    });
+    if (!result.ok) return res.status(result.status || 502).json(seanimeError(result, "Seanime rejected this configuration"));
+    res.json({ ok: true, data: result.json?.data ?? true });
+  } catch (err) {
+    res.status(502).json({ error: err?.name === "AbortError" ? "Seanime config save timed out" : "Could not reach Seanime server" });
+  }
+});
+
+/* ------------------------------------------------------------------ */
 /*  Seanime catalogs (marketplace.json / repository.json)              */
 /* ------------------------------------------------------------------ */
 
@@ -260,6 +459,21 @@ if (isProd) {
   app.use(vite.middlewares);
 }
 
-app.listen(PORT, () => {
-  console.log(`\n  Anime Market running at http://localhost:${PORT}\n`);
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const iface of list || []) {
+      if (iface.family === "IPv4" && !iface.internal) out.push(iface.address);
+    }
+  }
+  return out;
+}
+
+app.listen(PORT, HOST, () => {
+  console.log(`\n  Anime Market running at http://localhost:${PORT}`);
+  if (HOST === "0.0.0.0") {
+    for (const ip of lanAddresses()) console.log(`  On your phone / iOS (same Wi-Fi): http://${ip}:${PORT}`);
+  }
+  console.log(`  Seanime local server target: ${SEANIME_URL}${SEANIME_PASSWORD ? " (password auth)" : ""}`);
+  console.log(`  For iOS Seanime Server (Mobile), paste this in its Marketplace URL:\n  https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/marketplace.json\n`);
 });
