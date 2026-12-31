@@ -13,9 +13,9 @@ type Filter = "all" | "installed" | "available";
 // Seanime itself consumes: `marketplace.json` for Extensions -> Marketplace and
 // `repository.json` for Add Extension -> Install from repository.
 const SEANIME_MARKETPLACE_URL =
-  "https://raw.githubusercontent.com/Trancezzzz/anime-market/main/marketplace.json";
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/marketplace.json";
 const SEANIME_REPOSITORY_URL =
-  "https://raw.githubusercontent.com/Trancezzzz/anime-market/main/repository.json";
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/repository.json";
 
 interface Toast {
   id: number;

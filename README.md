@@ -4,8 +4,8 @@ A small local marketplace for [Seanime](https://seanime.app) torrent-provider ex
 
 - **Live (GitHub Pages):** <https://trancezzzz.github.io/anime-market/>
 - **Repo:** <https://github.com/Trancezzzz/anime-market>
-- **Seanime Marketplace URL:** `https://raw.githubusercontent.com/Trancezzzz/anime-market/main/marketplace.json`
-- **Seanime Repository URL:** `https://raw.githubusercontent.com/Trancezzzz/anime-market/main/repository.json`
+- **Seanime Marketplace URL:** `https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/marketplace.json`
+- **Seanime Repository URL:** `https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/repository.json`
 
 ## Included listings
 
@@ -23,6 +23,16 @@ Manifests are fetched live from their source — nothing is bundled or modified.
 - **Add Extension → Install from repository** accepts a JSON file `{ "urls": ["<manifest uri>", ...] }` and installs each non-plugin extension found there.
 - Extensions with `userConfig.fields` prompt for values after install. Field types are `text`, `switch` and `select`; every value is stored as a **string** in `{"version": N, "values": {...}}` and posted to `POST /api/v1/extensions/user-config`. Version mismatches invalidate the saved config.
 - **TorBox** is a built-in Seanime debrid provider (configured in Seanime's settings, `https://api.torbox.app/v1/api`, Bearer key). Anime Market's TorBox panel is a separate helper that verifies the key against `/user/me` and shows account details.
+
+### Which URL goes where
+
+| Where in Seanime | What it accepts | Use |
+| --- | --- | --- |
+| Extensions → Marketplace → **Change repository** | JSON **array** of listings (`marketplace.json`) | `.../refs/heads/main/marketplace.json` |
+| Extensions → Add → **Manifest URL** | A single extension manifest | `https://island.clap.ing/api/extensions/anime-torrent-providers/nyaa/nyaa.json` etc. |
+| Extensions → Add → **Install from repository** | JSON **object** `{ "urls": [...] }` | `.../refs/heads/main/repository.json` |
+
+The official default marketplace (`5rahim/seanime-extensions/marketplace.json`) currently lists 57 plugins and 11 custom sources and **zero** anime torrent providers, so its "Anime Torrents" tab is empty. Pointing **Change repository** at Anime Market's `marketplace.json` fills that tab with Nyaa and AnimeTosho (NEW). Our listing entries use the exact same key set as the official ones (`id`, `name`, `description`, `author`, `manifestURI`, `icon`, `type`, `language`, `lang`, `website`) — no extra fields.
 
 > On the static GitHub Pages build, the catalog, config editor and install tracking all work in the browser (manifests are fetched directly — both sources allow CORS). **TorBox key verification** needs the Node backend because TorBox only sends CORS headers to `torbox.app` origins; on Pages the key is saved locally and marked unverified. Run locally (`npm run dev`) or deploy the server for live verification and account details.
 
