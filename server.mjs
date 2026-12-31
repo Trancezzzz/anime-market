@@ -250,5 +250,5 @@ if (isProd) {
 }
 
 app.listen(PORT, () => {
-  console.log(`\n  Nyx Market running at http://localhost:${PORT}\n`);
+  console.log(`\n  Anime Market running at http://localhost:${PORT}\n`);
 });

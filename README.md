@@ -1,9 +1,9 @@
-# Nyx Market — Seanime Extensions Marketplace
+# Anime Market — Seanime Extensions Marketplace
 
 A small local marketplace for [Seanime](https://seanime.app) torrent-provider extensions, with a built-in TorBox API key connector.
 
-- **Live (GitHub Pages):** <https://trancezzzz.github.io/nyx-market/>
-- **Repo:** <https://github.com/Trancezzzz/nyx-market>
+- **Live (GitHub Pages):** <https://trancezzzz.github.io/anime-market/>
+- **Repo:** <https://github.com/Trancezzzz/anime-market>
 
 > On the static GitHub Pages build, the catalog, config editor and install tracking all work in the browser (manifests are fetched directly — both sources allow CORS). **TorBox key verification** needs the Node backend because TorBox only sends CORS headers to `torbox.app` origins; on Pages the key is saved locally and marked unverified. Run locally (`npm run dev`) or deploy the server for live verification and account details.
 
@@ -51,4 +51,4 @@ Open <http://localhost:5173>.
 
 ## Installing in Seanime
 
-Nyx Market is a helper: mark an extension installed here, copy its manifest URL and config JSON from the detail view, then add the manifest URL in Seanime's extension settings and paste in the configuration.
+Anime Market is a helper: mark an extension installed here, copy its manifest URL and config JSON from the detail view, then add the manifest URL in Seanime's extension settings and paste in the configuration.

@@ -214,7 +214,7 @@ export default function App() {
             </svg>
           </div>
           <div className="brand-text">
-            <span className="brand-name">Nyx Market</span>
+            <span className="brand-name">Anime Market</span>
             <span className="brand-sub">Extensions for Seanime</span>
           </div>
         </div>
@@ -420,7 +420,7 @@ export default function App() {
         </section>
 
         <footer className="footer">
-          <span>Nyx Market · unofficial helper for Seanime extension manifests</span>
+          <span>Anime Market · unofficial helper for Seanime extension manifests</span>
           <span className="mono">manifests load live from their source</span>
         </footer>
       </main>
