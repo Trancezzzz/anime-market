@@ -1,22 +1,56 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Extension, ExtensionConfig, TorBoxState } from "./types";
-import { store } from "./lib/storage";
+import type {
+  DebridAccount,
+  DebridFormValues,
+  DebridProviderId,
+  DebridState,
+  Extension,
+  ExtensionConfig,
+} from "./types";
+import { store, type LocalDebridSettings } from "./lib/storage";
 import {
   addExtension as apiAddExtension,
+  getSeanimeDebrid,
   getSeanimeInstalled,
   getSeanimeStatus,
   loadCatalog,
   removeExtension as apiRemoveExtension,
+  saveSeanimeDebrid,
   seanimeInstall,
   seanimeSaveConfig,
   seanimeUninstall,
-  verifyTorBoxKey,
+  verifyDebridKey,
+  verifySeanimeSavedDebrid,
   type SeanimeStatus,
 } from "./lib/api";
+import { debridProviderName } from "./lib/debrid";
 import { ExtensionCard, prettyType } from "./components/ExtensionCard";
 import { ExtensionDetail } from "./components/ExtensionDetail";
-import { TorBoxModal } from "./components/TorBoxModal";
+import { DebridModal } from "./components/DebridModal";
 import { AddExtensionModal } from "./components/AddExtensionModal";
+
+function maskKey(key: string) {
+  if (!key) return "";
+  return key.length > 8 ? `${key.slice(0, 4)}••••••••${key.slice(-4)}` : "••••••••";
+}
+
+function debridStateFromLocal(local: LocalDebridSettings): DebridState {
+  const hasKey = Boolean(local.apiKey);
+  return {
+    provider: local.provider,
+    apiKey: local.apiKey,
+    hasKey,
+    maskedKey: maskKey(local.apiKey),
+    enabled: local.enabled,
+    includeDebridStreamInLibrary: local.includeDebridStreamInLibrary,
+    streamAutoSelect: local.streamAutoSelect,
+    streamPreferredResolution: local.streamPreferredResolution,
+    status: "idle",
+    account: null,
+    error: null,
+    syncedToSeanime: false,
+  };
+}
 
 type Filter = "all" | "installed" | "available";
 
@@ -44,13 +78,8 @@ export default function App() {
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
-  const [showTorBox, setShowTorBox] = useState(false);
-  const [torbox, setTorbox] = useState<TorBoxState>({
-    apiKey: store.getTorBoxKey(),
-    status: "idle",
-    account: null,
-    error: null,
-  });
+  const [showDebrid, setShowDebrid] = useState(false);
+  const [debrid, setDebrid] = useState<DebridState>(() => debridStateFromLocal(store.getDebrid()));
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [seanime, setSeanime] = useState<SeanimeStatus | null>(null);
   const [seanimeBusy, setSeanimeBusy] = useState<string | null>(null);
@@ -191,54 +220,363 @@ export default function App() {
     }
   }
 
-  /* ----------------------------- torbox ------------------------------ */
+  /* ----------------------------- debrid ------------------------------ */
 
-  const verifyTorBox = useCallback(async (apiKey: string, silent = false) => {
-    const key = apiKey.trim();
-    setTorbox({ apiKey: key, status: "checking", account: null, error: null });
-    const data = await verifyTorBoxKey(key);
+  const hydrateDebridFromSeanime = useCallback(async (): Promise<void> => {
+    const res = await getSeanimeDebrid();
+    if (!res.available) return;
+    const s = res.settings;
+    if (!res.exists || !s) return;
 
-    if (data.ok) {
-      store.setTorBoxKey(key);
-      setTorbox({ apiKey: key, status: "valid", account: data.account, error: null });
-      if (!silent) toast("TorBox key verified");
-      return true;
+    if (s.hasApiKey) {
+      // Seanime already holds a key for its configured provider — treat it as the source of truth.
+      setDebrid((prev) => ({
+        ...prev,
+        provider: s.provider,
+        apiKey: "",
+        hasKey: true,
+        maskedKey: s.maskedKey,
+        enabled: s.enabled,
+        includeDebridStreamInLibrary: s.includeDebridStreamInLibrary,
+        streamAutoSelect: s.streamAutoSelect,
+        streamPreferredResolution: s.streamPreferredResolution,
+        status:
+          prev.status === "checking" || prev.status === "saving" ? prev.status : "saved",
+        account: prev.provider === s.provider ? prev.account ?? null : null,
+        error: null,
+        syncedToSeanime: true,
+      }));
+
+      if (s.enabled && s.provider) {
+        const verified = await verifySeanimeSavedDebrid();
+        setDebrid((prev) => {
+          if (!prev.syncedToSeanime || prev.provider !== s.provider || prev.status !== "saved") {
+            return prev;
+          }
+          if (verified.ok) {
+            return {
+              ...prev,
+              status: "valid",
+              account: verified.account ?? prev.account ?? null,
+              error: null,
+            };
+          }
+          return {
+            ...prev,
+            error:
+              verified.error ||
+              "Saved in Seanime, but the saved key could not be verified right now.",
+          };
+        });
+      }
+      return;
     }
 
-    if (data.unverified) {
-      store.setTorBoxKey(key);
-      setTorbox({
-        apiKey: key,
-        status: "saved",
-        account: null,
-        error: data.error || "Saved locally — verification unavailable on static hosting",
-      });
-      if (!silent) toast("TorBox key saved locally");
-      return true;
-    }
-
-    setTorbox({
-      apiKey: key,
-      status: "invalid",
-      account: null,
-      error: data.error || "TorBox rejected this key",
+    // Seanime has no key yet: keep a browser-saved key around so saving pushes it.
+    setDebrid((prev) => {
+      if (prev.apiKey || prev.hasKey) return { ...prev, syncedToSeanime: false };
+      return {
+        ...prev,
+        provider: s.provider,
+        enabled: s.enabled,
+        includeDebridStreamInLibrary: s.includeDebridStreamInLibrary,
+        streamAutoSelect: s.streamAutoSelect,
+        streamPreferredResolution: s.streamPreferredResolution,
+        syncedToSeanime: true,
+      };
     });
-    return false;
-  }, [toast]);
+  }, []);
 
-  function disconnectTorBox() {
-    store.setTorBoxKey("");
-    setTorbox({ apiKey: "", status: "idle", account: null, error: null });
-    toast("TorBox disconnected");
-  }
+  const verifyLocalDebrid = useCallback(
+    async (provider: DebridProviderId, apiKey: string): Promise<boolean> => {
+      setDebrid((prev) => ({ ...prev, status: "checking", error: null }));
+      const data = await verifyDebridKey(provider, apiKey);
+      if (data.ok) {
+        setDebrid((prev) =>
+          prev.status === "checking"
+            ? { ...prev, status: "valid", account: data.account ?? null, error: null }
+            : prev
+        );
+        return true;
+      }
+      if (data.unverified) {
+        setDebrid((prev) =>
+          prev.status === "checking"
+            ? {
+                ...prev,
+                status: "saved",
+                account: null,
+                error: data.error || "Saved locally — live verification is unavailable here.",
+              }
+            : prev
+        );
+        return true;
+      }
+      setDebrid((prev) =>
+        prev.status === "checking"
+          ? {
+              ...prev,
+              status: "invalid",
+              account: null,
+              error: data.error || "The provider rejected this key",
+            }
+          : prev
+      );
+      return false;
+    },
+    []
+  );
 
-  // Auto-verify a saved key once on load so the header status is accurate.
+  const saveDebrid = useCallback(
+    async (values: DebridFormValues): Promise<boolean> => {
+      const provider = values.provider;
+      const typed = values.apiKey.trim();
+      const sameProvider = provider === debrid.provider;
+      const storedLocalKey =
+        sameProvider && debrid.hasKey && !debrid.syncedToSeanime ? debrid.apiKey : "";
+      const keyToSubmit = typed || storedLocalKey;
+      const priorStatus = debrid.status;
+      const name = debridProviderName(provider) || "Debrid";
+
+      if (values.enabled && !typed && !(sameProvider && debrid.hasKey)) {
+        setDebrid((prev) => ({
+          ...prev,
+          provider,
+          enabled: values.enabled,
+          status: "invalid",
+          error: `Enter your ${name} API key first.`,
+        }));
+        return false;
+      }
+
+      setDebrid((prev) => ({
+        ...prev,
+        provider,
+        enabled: values.enabled,
+        includeDebridStreamInLibrary: values.includeDebridStreamInLibrary,
+        streamAutoSelect: values.streamAutoSelect,
+        streamPreferredResolution: values.streamPreferredResolution,
+        status: "checking",
+        error: null,
+        account: prev.provider === provider ? prev.account ?? null : null,
+      }));
+
+      let account: DebridAccount | null = debrid.provider === provider ? debrid.account ?? null : null;
+      let verifiedKey: string | null = null;
+
+      if (typed) {
+        const verified = await verifyDebridKey(provider, typed);
+        if (verified.unverified) {
+          // Static hosting / no backend: keep the key in this browser only.
+          const flags = {
+            enabled: values.enabled,
+            includeDebridStreamInLibrary: values.includeDebridStreamInLibrary,
+            streamAutoSelect: values.streamAutoSelect,
+            streamPreferredResolution: values.streamPreferredResolution,
+          };
+          store.setDebrid({ provider, apiKey: typed, ...flags });
+          setDebrid((prev) => ({
+            ...prev,
+            provider,
+            apiKey: typed,
+            hasKey: true,
+            maskedKey: maskKey(typed),
+            ...flags,
+            status: "saved",
+            account: null,
+            error:
+              verified.error ||
+              "Saved locally, but live verification and Seanime sync need the local backend.",
+            syncedToSeanime: false,
+          }));
+          toast(`${name} key saved in this browser`);
+          return true;
+        }
+        if (!verified.ok) {
+          setDebrid((prev) => ({
+            ...prev,
+            status: "invalid",
+            account: null,
+            error: verified.error || `${name} rejected this key`,
+          }));
+          toast(`${name} rejected that key`);
+          return false;
+        }
+        account = verified.account ?? null;
+        verifiedKey = typed;
+      }
+
+      const flags = {
+        enabled: values.enabled,
+        includeDebridStreamInLibrary: values.includeDebridStreamInLibrary,
+        streamAutoSelect: values.streamAutoSelect,
+        streamPreferredResolution: values.streamPreferredResolution,
+      };
+
+      if (seanime?.reachable) {
+        setDebrid((prev) => ({ ...prev, status: "saving" }));
+        const saved = await saveSeanimeDebrid({
+          provider,
+          apiKey: keyToSubmit || undefined,
+          ...flags,
+        });
+
+        if (!saved.ok || !saved.settings) {
+          const error = saved.error || "Seanime rejected the debrid settings";
+          const fallbackKey = keyToSubmit || (sameProvider ? debrid.apiKey : "");
+          if (fallbackKey) store.setDebrid({ provider, apiKey: fallbackKey, ...flags });
+          setDebrid((prev) => ({
+            ...prev,
+            provider,
+            apiKey: fallbackKey,
+            hasKey: Boolean(fallbackKey) || (sameProvider && debrid.hasKey),
+            maskedKey: fallbackKey ? maskKey(fallbackKey) : prev.maskedKey,
+            ...flags,
+            status: "saved",
+            account,
+            error: `Could not save into Seanime: ${error}${fallbackKey ? " A copy was kept in this browser." : ""}`,
+            syncedToSeanime: false,
+          }));
+          toast(`Saved locally — Seanime said: ${error}`);
+          return true;
+        }
+
+        const s = saved.settings;
+        // The key now lives inside Seanime; don't keep a duplicate copy in the browser.
+        store.setDebrid({
+          provider: s.provider,
+          apiKey: "",
+          enabled: s.enabled,
+          includeDebridStreamInLibrary: s.includeDebridStreamInLibrary,
+          streamAutoSelect: s.streamAutoSelect,
+          streamPreferredResolution: s.streamPreferredResolution,
+        });
+
+        let status: DebridState["status"] = "saved";
+        let finalAccount = verifiedKey ? account : null;
+        let error: string | null = null;
+
+        if (verifiedKey) {
+          status = "valid";
+        } else if (s.hasApiKey && s.enabled) {
+          const recheck = await verifySeanimeSavedDebrid();
+          if (recheck.ok) {
+            status = "valid";
+            finalAccount = recheck.account ?? null;
+          } else {
+            error = recheck.error
+              ? `Saved in Seanime, but verification failed: ${recheck.error}`
+              : "Saved in Seanime, but the key could not be verified.";
+          }
+        }
+
+        setDebrid((prev) => ({
+          ...prev,
+          provider: s.provider,
+          apiKey: "",
+          hasKey: s.hasApiKey,
+          maskedKey: s.maskedKey,
+          enabled: s.enabled,
+          includeDebridStreamInLibrary: s.includeDebridStreamInLibrary,
+          streamAutoSelect: s.streamAutoSelect,
+          streamPreferredResolution: s.streamPreferredResolution,
+          status,
+          account: finalAccount,
+          error,
+          syncedToSeanime: true,
+        }));
+        toast(status === "valid" ? `${name} saved in Seanime` : `${name} settings saved in Seanime`);
+        return true;
+      }
+
+      // No Seanime connection: keep everything in this browser.
+      const localKey = keyToSubmit || (sameProvider && debrid.hasKey ? debrid.apiKey : "");
+      store.setDebrid({ provider, apiKey: localKey, ...flags });
+      setDebrid((prev) => ({
+        ...prev,
+        provider,
+        apiKey: localKey,
+        hasKey: Boolean(localKey),
+        maskedKey: maskKey(localKey),
+        ...flags,
+        status: verifiedKey ? "valid" : priorStatus === "valid" ? "valid" : "saved",
+        account,
+        error: null,
+        syncedToSeanime: false,
+      }));
+      toast(verifiedKey ? `${name} key verified and saved` : "Debrid settings saved locally");
+      return true;
+    },
+    [debrid, seanime, toast]
+  );
+
+  const disconnectDebrid = useCallback(async () => {
+    const provider = debrid.provider;
+    const name = debridProviderName(provider) || "Debrid";
+    const previousStatus: DebridState["status"] =
+      debrid.status === "saving" || debrid.status === "checking" ? "saved" : debrid.status;
+
+    if (seanime?.reachable) {
+      setDebrid((prev) => ({ ...prev, status: "saving", error: null }));
+      const result = await saveSeanimeDebrid({
+        provider: "",
+        clearKey: true,
+        enabled: false,
+        includeDebridStreamInLibrary: false,
+        streamAutoSelect: false,
+        streamPreferredResolution: "",
+      });
+      if (!result.ok) {
+        const error = result.error || "Seanime could not clear the debrid settings";
+        setDebrid((prev) => ({ ...prev, status: previousStatus, error }));
+        toast(error);
+        return;
+      }
+    }
+
+    store.setDebrid({
+      provider: "",
+      apiKey: "",
+      enabled: false,
+      includeDebridStreamInLibrary: false,
+      streamAutoSelect: false,
+      streamPreferredResolution: "",
+    });
+    setDebrid({
+      provider: "",
+      apiKey: "",
+      hasKey: false,
+      maskedKey: "",
+      enabled: false,
+      includeDebridStreamInLibrary: false,
+      streamAutoSelect: false,
+      streamPreferredResolution: "",
+      status: "idle",
+      account: null,
+      error: null,
+      syncedToSeanime: Boolean(seanime?.reachable),
+    });
+    toast(seanime?.reachable ? `${name} disconnected from Seanime` : "Debrid disconnected");
+  }, [debrid, seanime, toast]);
+
+  // Once the first Seanime probe finishes: pull debrid settings from a reachable
+  // server, or verify a browser-saved key when running standalone.
+  const debridSyncedRef = useRef(false);
+  const localVerifyRef = useRef(false);
   useEffect(() => {
-    if (torbox.apiKey && torbox.status === "idle") {
-      verifyTorBox(torbox.apiKey, true);
+    if (seanime === null) return;
+    if (seanime.reachable) {
+      if (debridSyncedRef.current) return;
+      debridSyncedRef.current = true;
+      hydrateDebridFromSeanime();
+    } else if (!localVerifyRef.current) {
+      localVerifyRef.current = true;
+      if (debrid.apiKey && debrid.provider && debrid.status === "idle") {
+        verifyLocalDebrid(debrid.provider as DebridProviderId, debrid.apiKey);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [seanime]);
 
   /* ----------------------------- derived ----------------------------- */
 
@@ -268,18 +606,41 @@ export default function App() {
 
   const detailExt = detailId ? extensions.find((e) => e.id === detailId) || null : null;
 
-  const torboxPill =
-    torbox.status === "valid"
-      ? { cls: "ok", label: "TorBox connected" }
-      : torbox.status === "saved"
-      ? { cls: "checking", label: "TorBox key saved" }
-      : torbox.status === "checking"
-      ? { cls: "checking", label: "Checking TorBox…" }
-      : torbox.status === "invalid"
-      ? { cls: "bad", label: "TorBox key invalid" }
-      : { cls: "off", label: "Connect TorBox" };
-
-  const torboxActive = torbox.status === "valid" || torbox.status === "saved";
+  const debridName = debridProviderName(debrid.provider);
+  const debridPill = (() => {
+    const name = debridName || "Debrid";
+    if (debrid.status === "checking")
+      return { cls: "checking", label: `Checking ${name}…`, statusCls: "status-checking" };
+    if (debrid.status === "saving")
+      return { cls: "checking", label: "Saving debrid…", statusCls: "status-checking" };
+    if (debrid.status === "invalid")
+      return { cls: "bad", label: `${name} key invalid`, statusCls: "status-bad" };
+    if (debrid.status === "valid")
+      return { cls: "ok", label: `${name} connected`, statusCls: "status-ok" };
+    if (debrid.status === "saved") {
+      const inSeanime = debrid.syncedToSeanime;
+      return {
+        cls: inSeanime ? "ok" : "checking",
+        label: inSeanime ? `${name} saved in Seanime` : `${name} key saved`,
+        statusCls: inSeanime ? "status-ok" : "status-saved",
+      };
+    }
+    return { cls: "off", label: "Connect debrid", statusCls: "status-off" };
+  })();
+  const debridActive =
+    debrid.status === "valid" || (debrid.status === "saved" && debrid.syncedToSeanime);
+  const debridShortStatus =
+    debrid.status === "valid"
+      ? "Connected"
+      : debrid.status === "checking" || debrid.status === "saving"
+      ? "Checking…"
+      : debrid.status === "invalid"
+      ? "Key rejected"
+      : debrid.status === "saved"
+      ? debrid.syncedToSeanime
+        ? "Saved in Seanime"
+        : "Saved locally"
+      : "Not connected";
 
   return (
     <div className="app">
@@ -307,9 +668,9 @@ export default function App() {
           <button className="btn btn-ghost" onClick={() => setShowAdd(true)}>
             + Add extension
           </button>
-          <button className={`torbox-pill pill-${torboxPill.cls}`} onClick={() => setShowTorBox(true)}>
+          <button className={`torbox-pill pill-${debridPill.cls}`} onClick={() => setShowDebrid(true)}>
             <span className="pill-dot" />
-            {torboxPill.label}
+            {debridPill.label}
           </button>
         </div>
       </header>
@@ -317,13 +678,14 @@ export default function App() {
       <main className="main">
         <section className="hero">
           <div className="hero-copy">
-            <span className="eyebrow">Torrent providers · community built</span>
+            <span className="eyebrow">Torrent · streaming · plugins · community built</span>
             <h1>
               One shelf for your <span className="grad">Seanime extensions</span>.
             </h1>
             <p>
-              Browse the catalog, tune each provider's settings, and link your TorBox account —
-              all from one clean place. Manifests always load straight from their source.
+              Browse the catalog, tune each provider's settings, and connect your debrid account —
+              TorBox, Real-Debrid, AllDebrid or Premiumize — all from one clean place. Every
+              extension is mirrored into this repo, so installs always point at Anime Market.
             </p>
             <div className="hero-stats">
               <div className="stat">
@@ -335,15 +697,21 @@ export default function App() {
                 <span>installed</span>
               </div>
               <div className="stat">
-                <strong className={torboxActive ? "stat-ok" : ""}>
-                  {torbox.status === "valid" ? "Active" : torbox.status === "saved" ? "Saved" : "Off"}
+                <strong className={debrid.hasKey ? "stat-ok" : ""}>
+                  {debrid.status === "valid"
+                    ? "Active"
+                    : debrid.hasKey
+                    ? debrid.enabled
+                      ? "Saved"
+                      : "Disabled"
+                    : "Off"}
                 </strong>
-                <span>TorBox account</span>
+                <span>Debrid service{debridName ? ` · ${debridName}` : ""}</span>
               </div>
             </div>
           </div>
 
-          <button className="torbox-spot" onClick={() => setShowTorBox(true)}>
+          <button className="torbox-spot" onClick={() => setShowDebrid(true)}>
             <div className="spot-head">
               <div className="torbox-mark small" aria-hidden="true">
                 <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
@@ -351,25 +719,23 @@ export default function App() {
                   <path d="M19 11.5c.5-4 2.6-6.5 5.8-7.5-.4 3.4-2.2 6-5.8 7.5Z" fill="currentColor" opacity=".55" />
                 </svg>
               </div>
-              <span className={`status-pill ${torboxActive ? "status-ok" : "status-off"}`}>
+              <span className={`status-pill ${debridActive ? "status-ok" : debridPill.statusCls}`}>
                 <span className="pulse" />
-                {torbox.status === "valid"
-                  ? "Connected"
-                  : torbox.status === "saved"
-                  ? "Saved locally"
-                  : "Not connected"}
+                {debridShortStatus}
               </span>
             </div>
-            <h3>TorBox API key</h3>
+            <h3>{debridName ? `${debridName} · Debrid service` : "Debrid service"}</h3>
             <p>
-              {torbox.status === "valid"
-                ? "Your key is verified and saved in this browser."
-                : torbox.status === "saved"
-                ? "Your key is saved in this browser (unverified on static hosting)."
-                : "Paste your API key to verify your plan and reuse it across extensions."}
+              {debrid.status === "valid"
+                ? `${debridName} is connected${debrid.syncedToSeanime ? " and active in Seanime" : " in this browser"}. Nyaa and AnimeTosho can stream through it.`
+                : debrid.hasKey
+                ? debrid.syncedToSeanime
+                  ? `Your ${debridName} key is saved in Seanime${debrid.enabled ? "" : " (debrid disabled)"}.`
+                  : `Your ${debridName} key is saved in this browser${debrid.enabled ? "" : " (debrid disabled)"}.`
+                : "Pick a provider, paste its API key and save — one place for TorBox, Real-Debrid, AllDebrid and Premiumize."}
             </p>
             <span className="spot-cta">
-              {torboxActive ? "Manage account →" : "Enter API key →"}
+              {debrid.status !== "idle" || debrid.hasKey ? "Manage debrid →" : "Connect debrid →"}
             </span>
           </button>
         </section>
@@ -378,7 +744,7 @@ export default function App() {
           <div className="catalog-head">
             <div>
               <h2>Marketplace</h2>
-              <p className="muted">Server manifests, live from source. Nothing is bundled or modified.</p>
+              <p className="muted">All extensions mirrored into this repo — managed from one place.</p>
             </div>
             <div className="search-wrap">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
@@ -482,7 +848,7 @@ export default function App() {
             <h2>Point Seanime at Anime Market</h2>
             <p className="muted">
               Seanime reads any JSON array of extension listings from a URL you give it. These
-              two files live at this repo's root and list the same extensions shown above.
+              two files live at this repo's root and list the same mirrored extensions shown above.
             </p>
           </div>
 
@@ -508,7 +874,7 @@ export default function App() {
               <span className="connect-kicker">Repository URL</span>
               <p>
                 In Seanime: <strong>Extensions → Add → Install from repository</strong> → paste.
-                Installs both torrent providers in one go.
+                Installs every mirrored extension in one go.
               </p>
               <div className="connect-url">
                 <code>{SEANIME_REPOSITORY_URL}</code>
@@ -583,8 +949,9 @@ export default function App() {
                 <strong>PC server + Tenji on iPhone:</strong> run <code>npm run dev</code> on the PC
                 (it listens on all interfaces) and open the LAN URL it prints — e.g.{" "}
                 <code>http://192.168.x.x:5173</code> — in iPhone Safari. From there, installs and
-                config saves land on the PC's Seanime server. For TorBox, keep the key in Seanime's
-                own Debrid settings or verify it here.
+                config saves land on the PC's Seanime server. For debrid, open the Debrid service
+                card here, pick a provider and save — it is pushed into Seanime's Debrid settings
+                automatically.
               </p>
             </div>
           </div>
@@ -598,7 +965,7 @@ export default function App() {
               <h4>Copy a catalog URL</h4>
               <p>
                 Use the Marketplace URL to browse these listings inside Seanime, or the
-                Repository URL to install both providers at once.
+                Repository URL to install all of them at once.
               </p>
             </li>
             <li>
@@ -622,7 +989,7 @@ export default function App() {
 
         <footer className="footer">
           <span>Anime Market · unofficial helper for Seanime extension manifests</span>
-          <span className="mono">manifests load live from their source</span>
+          <span className="mono">extensions mirrored in this repo</span>
         </footer>
       </main>
 
@@ -641,12 +1008,12 @@ export default function App() {
         />
       )}
 
-      {showTorBox && (
-        <TorBoxModal
-          state={torbox}
-          onClose={() => setShowTorBox(false)}
-          onVerify={verifyTorBox}
-          onDisconnect={disconnectTorBox}
+      {showDebrid && (
+        <DebridModal
+          state={debrid}
+          onClose={() => setShowDebrid(false)}
+          onSave={saveDebrid}
+          onDisconnect={disconnectDebrid}
         />
       )}
 

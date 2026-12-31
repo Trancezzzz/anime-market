@@ -1,10 +1,53 @@
-import type { Extension, TorBoxAccount } from "../types";
+import type {
+  DebridAccount,
+  DebridProviderId,
+  DebridPublicSettings,
+  Extension,
+} from "../types";
 
 const BASE = import.meta.env.BASE_URL || "/";
-const BUILTIN_MANIFESTS = [
-  "https://island.clap.ing/api/extensions/anime-torrent-providers/nyaa/nyaa.json",
-  "https://raw.githubusercontent.com/faddix/seanime-animetosho-new/main/animetosho-new.json",
+
+// Every extension is mirrored into this repo under /extensions and listed in
+// marketplace.json. Reading that catalog means adding or removing an extension
+// only requires editing marketplace.json (plus the mirrored files).
+const FALLBACK_MANIFESTS = [
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/nyaa/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/animetosho-new/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/custom-list-mapper/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/aniworld/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/anitoast/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/kaa/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/anicrush/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/animo/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/anineko/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/anipm/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/aniwatchtv/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/hianime/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/senshi/manifest.json",
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/sudatchi/manifest.json",
 ];
+
+let builtinManifests: string[] | null = null;
+
+async function getBuiltinManifests(force = false): Promise<string[]> {
+  if (builtinManifests && !force) return builtinManifests;
+  try {
+    const catalog = await fetchJsonTimed(`${BASE}marketplace.json`);
+    if (Array.isArray(catalog)) {
+      const urls = catalog
+        .map((e: any) => (typeof e?.manifestURI === "string" ? e.manifestURI.trim() : ""))
+        .filter(Boolean);
+      if (urls.length) {
+        builtinManifests = urls;
+        return urls;
+      }
+    }
+  } catch {
+    /* fall back to the baked list below */
+  }
+  builtinManifests = FALLBACK_MANIFESTS;
+  return builtinManifests;
+}
 
 const LS_PREFIX = "nyxmarket.v1.";
 const USER_URLS_KEY = LS_PREFIX + "userManifests";
@@ -19,9 +62,10 @@ export interface CatalogResult {
 
 export interface VerifyResult {
   ok: boolean;
-  account?: TorBoxAccount | null;
+  account?: DebridAccount | null;
   error?: string;
   unverified?: boolean;
+  provider?: DebridProviderId | string;
 }
 
 let staticMode: boolean | null = null;
@@ -109,9 +153,9 @@ export function isStaticMode() {
 
 /* ----------------------------- static catalog ---------------------------- */
 
-function staticUserUrls(): string[] {
+function staticUserUrls(builtin: string[]): string[] {
   return readLS<string[]>(USER_URLS_KEY, []).filter(
-    (u) => typeof u === "string" && !BUILTIN_MANIFESTS.includes(u)
+    (u) => typeof u === "string" && !builtin.includes(u)
   );
 }
 
@@ -141,9 +185,10 @@ async function loadStaticManifest(
 }
 
 async function loadStaticCatalog(force = false): Promise<CatalogResult> {
+  const builtin = await getBuiltinManifests(force);
   const entries = [
-    ...BUILTIN_MANIFESTS.map((url) => ({ url, builtin: true })),
-    ...staticUserUrls().map((url) => ({ url, builtin: false })),
+    ...builtin.map((url) => ({ url, builtin: true })),
+    ...staticUserUrls(builtin).map((url) => ({ url, builtin: false })),
   ];
   const settled = await Promise.allSettled(
     entries.map((e) => loadStaticManifest(e.url, e.builtin, force))
@@ -206,7 +251,8 @@ export async function addExtension(url: string): Promise<{ ok: boolean; extensio
       return { ok: false, error: "Only http(s) URLs are allowed" };
     }
     const raw = await fetchJsonTimed(url);
-    const builtin = BUILTIN_MANIFESTS.includes(url);
+    const builtinList = await getBuiltinManifests();
+    const builtin = builtinList.includes(url);
     const ext = normalizeManifest(raw, url, builtin);
     if (!builtin) {
       const urls = readLS<string[]>(USER_URLS_KEY, []);
@@ -225,7 +271,8 @@ export async function addExtension(url: string): Promise<{ ok: boolean; extensio
 }
 
 export async function removeExtension(url: string): Promise<{ ok: boolean; error?: string }> {
-  if (BUILTIN_MANIFESTS.includes(url)) {
+  const builtin = await getBuiltinManifests();
+  if (builtin.includes(url)) {
     return { ok: false, error: "Built-in extensions cannot be removed" };
   }
   if (staticMode === null) await probeBackend();
@@ -395,51 +442,126 @@ export async function seanimeSaveConfig(
   }
 }
 
-/* ------------------------------ torbox verify ---------------------------- */
+/* ---------------------------- Seanime debrid ---------------------------- */
 
-export async function verifyTorBoxKey(apiKey: string): Promise<VerifyResult> {
+export interface SeanimeDebridResult {
+  available: boolean;
+  exists: boolean;
+  settings: DebridPublicSettings | null;
+  error?: string;
+}
+
+export async function getSeanimeDebrid(): Promise<SeanimeDebridResult> {
+  try {
+    const data = await jsonFetch(`${BASE}api/seanime/debrid`, {
+      headers: { Accept: "application/json" },
+    });
+    if (data.__nonJson) {
+      return { available: false, exists: false, settings: null, error: "Local backend unavailable" };
+    }
+    if (!data.__ok) {
+      return {
+        available: true,
+        exists: false,
+        settings: null,
+        error: data.error || "Could not read Seanime debrid settings",
+      };
+    }
+    return {
+      available: true,
+      exists: Boolean(data.exists),
+      settings: data.settings || null,
+    };
+  } catch {
+    return { available: false, exists: false, settings: null, error: "Backend unavailable" };
+  }
+}
+
+export interface SaveSeanimeDebridInput {
+  provider: DebridProviderId | "";
+  apiKey?: string;
+  clearKey?: boolean;
+  enabled: boolean;
+  includeDebridStreamInLibrary: boolean;
+  streamAutoSelect: boolean;
+  streamPreferredResolution: string;
+}
+
+export async function saveSeanimeDebrid(
+  input: SaveSeanimeDebridInput
+): Promise<{ ok: boolean; settings?: DebridPublicSettings; error?: string }> {
+  try {
+    const data = await jsonFetch(`${BASE}api/seanime/debrid`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (data.__nonJson) return { ok: false, error: "Local server proxy unavailable" };
+    if (!data.__ok) return { ok: false, error: data.error || "Seanime rejected the debrid settings" };
+    return { ok: true, settings: data.settings };
+  } catch {
+    return { ok: false, error: "Could not reach local server" };
+  }
+}
+
+export async function verifySeanimeSavedDebrid(): Promise<{
+  ok: boolean;
+  account?: DebridAccount | null;
+  error?: string;
+}> {
+  try {
+    const data = await jsonFetch(`${BASE}api/seanime/debrid/verify-saved`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (data.__nonJson) return { ok: false, error: "Local server proxy unavailable" };
+    if (!data.__ok) return { ok: false, error: data.error || "Could not verify the saved debrid key" };
+    return { ok: true, account: data.account ?? null };
+  } catch {
+    return { ok: false, error: "Could not reach local server" };
+  }
+}
+
+/* ------------------------------ debrid verify ---------------------------- */
+
+export async function verifyDebridKey(
+  provider: DebridProviderId,
+  apiKey: string
+): Promise<VerifyResult> {
   if (staticMode === null) await probeBackend();
 
   if (!staticMode) {
     try {
-      const res = await fetch(`${BASE}api/torbox/verify`, {
+      const res = await fetch(`${BASE}api/debrid/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apiKey }),
+        body: JSON.stringify({ provider, apiKey }),
       });
       const ct = res.headers.get("content-type") || "";
       if (ct.includes("json")) {
         const data = await res.json();
-        if (!res.ok || !data.ok) return { ok: false, error: data.error || "TorBox rejected this key" };
-        return { ok: true, account: data.account };
+        if (!res.ok || !data.ok) {
+          return { ok: false, error: data.error || "The debrid provider rejected this key" };
+        }
+        return { ok: true, account: data.account ?? null, provider };
       }
-      // Non-JSON (e.g. static host 404/405) -> fall back to direct attempt.
+      // Non-JSON (e.g. static host 404/405) -> fall back to saved/unverified.
     } catch {
       /* fall through */
     }
   }
 
-  // Static hosting: TorBox only sends CORS headers for torbox.app origins, so a
-  // direct browser call is expected to be blocked. Try anyway in case that changes.
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
-    const res = await fetch("https://api.torbox.app/v1/api/user/me", {
-      signal: ctrl.signal,
-      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-    });
-    clearTimeout(timer);
-    const payload = await res.json().catch(() => null);
-    if (!res.ok || payload?.success === false) {
-      return { ok: false, error: payload?.detail || payload?.error || `TorBox rejected the key (HTTP ${res.status})` };
-    }
-    return { ok: true, account: payload?.data ?? payload };
-  } catch {
-    return {
-      ok: false,
-      unverified: true,
-      error:
-        "Key saved locally, but this static GitHub Pages build can't reach TorBox directly (TorBox blocks browser CORS from non-torbox.app origins). Run the app locally with `npm run dev` for live verification.",
-    };
-  }
+  return {
+    ok: false,
+    unverified: true,
+    provider,
+    error:
+      "Key saved locally, but live verification and Seanime sync need the Node backend (run `npm run dev`). On the static Pages build you can still save the key here or set it in Seanime → Settings → Debrid Service.",
+  };
+}
+
+// Backwards-compatible export.
+export async function verifyTorBoxKey(apiKey: string): Promise<VerifyResult> {
+  return verifyDebridKey("torbox", apiKey);
 }

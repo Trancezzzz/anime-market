@@ -1,20 +1,27 @@
 # Anime Market — Seanime Extensions Marketplace
 
-A small local marketplace for [Seanime](https://seanime.app) torrent-provider extensions, with a built-in TorBox API key connector. It also publishes the two catalog files Seanime itself can consume.
+A small local marketplace for [Seanime](https://seanime.app) extensions — torrent providers, online streaming providers and plugins, all mirrored into this repo — with a built-in TorBox / Real-Debrid / AllDebrid / Premiumize connector. It also publishes the two catalog files Seanime itself can consume.
 
 - **Live (GitHub Pages):** <https://trancezzzz.github.io/anime-market/>
 - **Repo:** <https://github.com/Trancezzzz/anime-market>
 - **Seanime Marketplace URL:** `https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/marketplace.json`
 - **Seanime Repository URL:** `https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/repository.json`
 
-## Included listings
+## Included listings (mirrored in this repo)
 
-| Extension | Manifest |
-| --- | --- |
-| **Nyaa** v2.1.0 (Island) | `https://island.clap.ing/api/extensions/anime-torrent-providers/nyaa/nyaa.json` |
-| **AnimeTosho (NEW)** v2.5.3 (Faddix, Island) | `https://raw.githubusercontent.com/faddix/seanime-animetosho-new/main/animetosho-new.json` |
+Every extension is cloned into [`extensions/<id>/`](extensions) — manifest, payload and icon — and its manifest is rewritten so `manifestURI`, `payloadURI` and `icon` point at this repo (`raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/...`). Nothing loads from the original author's URLs anymore, so the catalog is managed from one place and upstream deletions/moves can't break installs.
 
-Manifests are fetched live from their source — nothing is bundled or modified.
+| Extension | Type | Author | Mirrored manifest |
+| --- | --- | --- | --- |
+| **Nyaa** v2.1.0 | anime-torrent-provider | Island | `extensions/nyaa/manifest.json` |
+| **AnimeTosho (NEW)** v2.5.3 | anime-torrent-provider | Faddix, Island | `extensions/animetosho-new/manifest.json` |
+| **Custom Lists to Status** v1.8.8 | plugin | AlwaysBorderRadius | `extensions/custom-list-mapper/manifest.json` |
+| **AniWorld** v1.2.3 | onlinestream-provider | Meo | `extensions/aniworld/manifest.json` (incl. `mapping.json`) |
+| **AniToast** v1.0.3 | onlinestream-provider | Meo | `extensions/anitoast/manifest.json` |
+| **KickAssAnime** v1.0.9 | onlinestream-provider | Thekingcrusher | `extensions/kaa/manifest.json` |
+| **Anicrush**, **Animo**, **AniNeko**, **AniPM**, **AniWatch**, **HiAnime**, **Senshi**, **Sudatchi** | onlinestream-provider | Thekingcrusher | `extensions/<id>/manifest.json` |
+
+`marketplace.json` and `repository.json` list only these mirrored manifests. Adding another extension = drop its files in `extensions/<id>/`, rewrite its URI fields to this repo, and add/update the entry in `marketplace.json` — both the web app and the Node server read that file directly.
 
 ## How Seanime's marketplace works
 
@@ -29,12 +36,12 @@ Manifests are fetched live from their source — nothing is bundled or modified.
 | Where in Seanime | What it accepts | Use |
 | --- | --- | --- |
 | Extensions → Marketplace → **Change repository** | JSON **array** of listings (`marketplace.json`) | `.../refs/heads/main/marketplace.json` |
-| Extensions → Add → **Manifest URL** | A single extension manifest | `https://island.clap.ing/api/extensions/anime-torrent-providers/nyaa/nyaa.json` etc. |
+| Extensions → Add → **Manifest URL** | A single extension manifest | `.../refs/heads/main/extensions/nyaa/manifest.json` etc. |
 | Extensions → Add → **Install from repository** | JSON **object** `{ "urls": [...] }` | `.../refs/heads/main/repository.json` |
 
-The official default marketplace (`5rahim/seanime-extensions/marketplace.json`) currently lists 57 plugins and 11 custom sources and **zero** anime torrent providers, so its "Anime Torrents" tab is empty. Pointing **Change repository** at Anime Market's `marketplace.json` fills that tab with Nyaa and AnimeTosho (NEW). Our listing entries use the exact same key set as the official ones (`id`, `name`, `description`, `author`, `manifestURI`, `icon`, `type`, `language`, `lang`, `website`) — no extra fields.
+The official default marketplace (`5rahim/seanime-extensions/marketplace.json`) currently lists 57 plugins and 11 custom sources and **zero** anime torrent providers, so its "Anime Torrents" tab is empty. Pointing **Change repository** at Anime Market's `marketplace.json` fills it with Nyaa and AnimeTosho (NEW), adds online streaming providers (AniWorld, AniToast, KickAssAnime and the rest of Thekingcrusher's set), and includes the Custom Lists to Status plugin. Our listing entries use the exact same key set as the official ones (`id`, `name`, `description`, `author`, `manifestURI`, `icon`, `type`, `language`, `lang`, `website`) — no extra fields.
 
-> On the static GitHub Pages build, the catalog, config editor and install tracking all work in the browser (manifests are fetched directly — both sources allow CORS). **TorBox key verification** needs the Node backend because TorBox only sends CORS headers to `torbox.app` origins; on Pages the key is saved locally and marked unverified. Run locally (`npm run dev`) or deploy the server for live verification and account details.
+> On the static GitHub Pages build, the catalog, config editor and install tracking all work in the browser (mirrored manifests live on `raw.githubusercontent.com`, which allows CORS). **Debrid key verification** needs the Node backend because the providers only send CORS headers to their own origins; on Pages the key is saved locally and marked unverified. Run locally (`npm run dev`) or deploy the server for live verification and account details.
 
 ## Features
 
@@ -45,7 +52,7 @@ The official default marketplace (`5rahim/seanime-extensions/marketplace.json`) 
 - **Local Seanime server connection** — auto-detects `127.0.0.1:43211` through the Node backend, reflects real installed state, installs/uninstalls in Seanime, pushes config to Seanime, and explains iOS (Server app / Tenji) setups
 - **LAN binding** (`0.0.0.0` + printed LAN URLs) so the app can be opened from an iPhone on the same Wi-Fi
 - **Add any extension** by manifest URL (validated, persisted to `data/user-extensions.json` server-side or `localStorage` on static hosting)
-- **TorBox API key input** — verified against `https://api.torbox.app/v1/api/user/me`, shows account details (plan, expiry, etc.), reveal/hide key, disconnect. The key is stored only in your browser.
+- **Debrid service manager** — pick TorBox, Real-Debrid, AllDebrid or Premiumize, paste the API key, verify it live, and save/push it to Seanime's Debrid settings (enable, auto-select, include in library, preferred resolution). In browser-only mode the key is saved locally and marked unverified.
 
 ## Run
 
@@ -82,9 +89,9 @@ When connected, the UI shows **Connected · vX.Y.Z**, the Installed tab reflects
 - **Gotchas:** the Marketplace URL must point to `marketplace.json` (a JSON **array**). `repository.json` is `{ "urls": [...] }` and is only for *Add extension → Install from repository* in the web UI; pasting it into the marketplace URL fails with `failed to unmarshal marketplace extension`, and the mobile app then shows an empty list in every category (including Installed). Clear the field fully before pasting, and check the app's **Logs** screen for `marketplace:` lines if it stays empty.
 - **Tenji:** Tenji has no extensions screen of its own — install providers through the Server app's Extension Marketplace, then Tenji picks them up from the same local server.
 - **PC Seanime server + Tenji on iPhone:** run `npm run dev` on the PC (binds `0.0.0.0`) and open the printed LAN URL in iPhone Safari; installs and config saves are proxied to the PC's Seanime server.
-- **TorBox on iOS:** means nothing extra here — Seanime has TorBox built in under Settings → Debrid (use your API key there). The TorBox panel on the static Pages build only stores the key locally; live verification needs the Node backend.
+- **Debrid on iOS:** Seanime Server (Mobile) has debrid built into its own settings; the web app's Debrid panel only talks to a Seanime server through the Node backend, so on the static Pages build it falls back to saving the key locally.
 
-> On the static GitHub Pages build, the catalog, config editor and install tracking all work in the browser (manifests are fetched directly — both sources allow CORS); the **Local Seanime server** card shows "Static build" and installs are local-only. **TorBox key verification** also needs the Node backend because TorBox only sends CORS headers to `torbox.app` origins; on Pages the key is saved locally and marked unverified.
+> On the static GitHub Pages build, the catalog, config editor and install tracking all work in the browser (mirrored manifests are fetched from `raw.githubusercontent.com`); the **Local Seanime server** card shows "Static build" and installs are local-only. **Debrid key verification** also needs the Node backend; on Pages the key is saved locally and marked unverified.
 
 ## API
 

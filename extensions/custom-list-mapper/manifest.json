@@ -1,0 +1,27 @@
+{
+  "id": "custom-list-mapper",
+  "name": "Custom Lists to Status",
+  "version": "1.8.8",
+  "manifestURI": "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/custom-list-mapper/manifest.json",
+  "language": "javascript",
+  "type": "plugin",
+  "description": "Maps AniList custom lists to virtual status lists so Seanime can see anime hidden from status lists.",
+  "author": "AlwaysBorderRadius",
+  "icon": "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/custom-list-mapper/icon.png",
+  "website": "https://github.com/AlwaysBorderRadius/custom-lists-to-status",
+  "readme": "",
+  "notes": "",
+  "lang": "multi",
+  "payload": "",
+  "payloadURI": "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/custom-list-mapper/payload.js",
+  "plugin": {
+    "version": "1",
+    "permissions": {
+      "scopes": [
+        "anilist",
+        "storage"
+      ]
+    }
+  },
+  "isDevelopment": false
+}

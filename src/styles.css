@@ -1464,6 +1464,86 @@ a {
   width: 100%;
 }
 
+/* ------------------------------- debrid ------------------------------- */
+
+.status-checking {
+  color: var(--amber);
+  background: rgba(255, 184, 107, 0.12);
+}
+
+.status-bad {
+  color: #ff6b7a;
+  background: rgba(255, 107, 122, 0.12);
+}
+
+.debrid-field {
+  display: grid;
+  gap: 8px;
+}
+
+.debrid-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.debrid-provider-btn {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--stroke);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.debrid-provider-btn strong {
+  font-size: 13.5px;
+}
+
+.debrid-provider-btn span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.debrid-provider-btn:hover {
+  border-color: var(--stroke-strong);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.debrid-provider-btn.active {
+  border-color: rgba(139, 108, 255, 0.75);
+  background: rgba(139, 108, 255, 0.14);
+  box-shadow: 0 0 0 3px rgba(139, 108, 255, 0.12);
+}
+
+.debrid-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 16px;
+  align-items: end;
+}
+
+.debrid-options .field-switch {
+  padding-top: 12px;
+}
+
+.debrid-key-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.debrid-key-hint a {
+  color: #b9a6ff;
+}
+
+.debrid-key-warn {
+  color: #ffc7cd;
+}
+
 /* --------------------------------- add -------------------------------- */
 
 .modal-add {
@@ -1550,6 +1630,11 @@ a {
   }
 
   .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .debrid-provider-grid,
+  .debrid-options {
     grid-template-columns: 1fr;
   }
 

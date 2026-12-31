@@ -1,6 +1,18 @@
 {
   "urls": [
-    "https://island.clap.ing/api/extensions/anime-torrent-providers/nyaa/nyaa.json",
-    "https://raw.githubusercontent.com/faddix/seanime-animetosho-new/main/animetosho-new.json"
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/nyaa/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/animetosho-new/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/custom-list-mapper/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/aniworld/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/anitoast/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/kaa/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/anicrush/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/animo/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/anineko/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/anipm/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/aniwatchtv/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/hianime/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/senshi/manifest.json",
+    "https://raw.githubusercontent.com/Trancezzzz/anime-market/refs/heads/main/extensions/sudatchi/manifest.json"
   ]
 }

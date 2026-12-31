@@ -28,10 +28,22 @@ app.use(express.json({ limit: "1mb" }));
 /*  Catalog storage                                                    */
 /* ------------------------------------------------------------------ */
 
-const BUILTIN_MANIFESTS = [
-  "https://island.clap.ing/api/extensions/anime-torrent-providers/nyaa/nyaa.json",
-  "https://raw.githubusercontent.com/faddix/seanime-animetosho-new/main/animetosho-new.json",
-];
+// The mirrored catalog lives in marketplace.json at the repo root; every entry
+// points at a manifest under /extensions. Reading it here keeps the app, the
+// server and the published Seanime listing in sync — add/remove an extension by
+// editing marketplace.json (plus its mirrored folder).
+function readCatalogManifests() {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, "marketplace.json"), "utf8");
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((e) => (typeof e?.manifestURI === "string" ? e.manifestURI.trim() : ""))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
 
 const DATA_DIR = path.join(__dirname, "data");
 const USER_EXT_FILE = path.join(DATA_DIR, "user-extensions.json");
@@ -134,9 +146,10 @@ async function fetchManifest(url) {
 /* ------------------------------------------------------------------ */
 
 app.get("/api/extensions", async (_req, res) => {
-  const builtin = BUILTIN_MANIFESTS.map((url) => ({ url, builtin: true }));
+  const catalog = readCatalogManifests();
+  const builtin = catalog.map((url) => ({ url, builtin: true }));
   const user = readUserManifests()
-    .filter((url) => !BUILTIN_MANIFESTS.includes(url))
+    .filter((url) => !catalog.includes(url))
     .map((url) => ({ url, builtin: false }));
 
   const results = await Promise.allSettled(
@@ -163,14 +176,15 @@ app.post("/api/extensions", async (req, res) => {
 
   try {
     const manifest = await fetchManifest(url);
-    if (!BUILTIN_MANIFESTS.includes(url)) {
+    const isBuiltin = readCatalogManifests().includes(url);
+    if (!isBuiltin) {
       const list = readUserManifests();
       if (!list.includes(url)) {
         list.push(url);
         writeUserManifests(list);
       }
     }
-    res.json({ extension: { ...manifest, builtin: BUILTIN_MANIFESTS.includes(url) } });
+    res.json({ extension: { ...manifest, builtin: isBuiltin } });
   } catch (err) {
     res.status(400).json({ error: err?.message || "Could not load manifest" });
   }
@@ -179,7 +193,7 @@ app.post("/api/extensions", async (req, res) => {
 app.delete("/api/extensions", (req, res) => {
   const url = typeof req.body?.manifestURI === "string" ? req.body.manifestURI.trim() : "";
   if (!url) return res.status(400).json({ error: "manifestURI is required" });
-  if (BUILTIN_MANIFESTS.includes(url)) {
+  if (readCatalogManifests().includes(url)) {
     return res.status(400).json({ error: "Built-in extensions cannot be removed" });
   }
   writeUserManifests(readUserManifests().filter((u) => u !== url));
@@ -195,54 +209,155 @@ app.post("/api/extensions/refresh", (req, res) => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  TorBox key verification                                            */
+/*  Debrid key verification (TorBox, Real-Debrid, AllDebrid, Premiumize) */
 /* ------------------------------------------------------------------ */
 
-app.post("/api/torbox/verify", async (req, res) => {
-  const apiKey = typeof req.body?.apiKey === "string" ? req.body.apiKey.trim() : "";
-  if (!apiKey) return res.status(400).json({ ok: false, error: "API key is required" });
+const DEBRID_PROVIDERS = ["torbox", "realdebrid", "alldebrid", "premiumize"];
+
+function parseJsonLoose(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: String(text || "").slice(0, 500) };
+  }
+}
+
+async function verifyDebridKey(provider, apiKey) {
+  const id = String(provider || "").toLowerCase();
+  if (!DEBRID_PROVIDERS.includes(id)) {
+    return { ok: false, status: 400, error: "Choose a valid debrid provider" };
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    const upstream = await fetch("https://api.torbox.app/v1/api/user/me", {
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        Accept: "application/json",
-      },
-    });
-    const text = await upstream.text();
-    let payload = null;
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      payload = { raw: text.slice(0, 500) };
-    }
-
-    if (!upstream.ok || payload?.success === false) {
-      const detail =
-        payload?.detail ||
-        payload?.error ||
-        `TorBox rejected the key (HTTP ${upstream.status})`;
-      return res.status(upstream.status === 401 ? 401 : 400).json({
-        ok: false,
-        error: String(detail),
-        code: payload?.error || null,
-        status: upstream.status,
+    if (id === "torbox") {
+      const upstream = await fetch("https://api.torbox.app/v1/api/user/me", {
+        signal: controller.signal,
+        headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
       });
+      const payload = parseJsonLoose(await upstream.text());
+      if (!upstream.ok || payload?.success === false) {
+        return {
+          ok: false,
+          status: upstream.status === 401 ? 401 : 400,
+          error: String(payload?.detail || payload?.error || `TorBox rejected the key (HTTP ${upstream.status})`),
+        };
+      }
+      return { ok: true, account: payload?.data ?? payload };
     }
 
-    res.json({ ok: true, account: payload?.data ?? payload });
+    if (id === "realdebrid") {
+      const upstream = await fetch("https://api.real-debrid.com/rest/1.0/user", {
+        signal: controller.signal,
+        headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+      });
+      const payload = parseJsonLoose(await upstream.text());
+      if (!upstream.ok || payload?.error) {
+        return {
+          ok: false,
+          status: upstream.status === 401 ? 401 : 400,
+          error: String(payload?.error || `Real-Debrid rejected the key (HTTP ${upstream.status})`),
+        };
+      }
+      return {
+        ok: true,
+        account: {
+          username: payload?.username,
+          email: payload?.email,
+          plan: payload?.type,
+          premium: Number(payload?.premium) > 0,
+          premium_expires_at: payload?.expiration,
+          points: payload?.points,
+        },
+      };
+    }
+
+    if (id === "alldebrid") {
+      const upstream = await fetch("https://api.alldebrid.com/v4.1/user?agent=AnimeMarket", {
+        signal: controller.signal,
+        headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+      });
+      const payload = parseJsonLoose(await upstream.text());
+      if (!upstream.ok || payload?.status !== "success") {
+        const detail =
+          payload?.error?.message ||
+          payload?.error?.code ||
+          payload?.error ||
+          `AllDebrid rejected the key (HTTP ${upstream.status})`;
+        return { ok: false, status: upstream.status === 401 ? 401 : 400, error: String(detail) };
+      }
+      const user = payload?.data?.user ?? payload?.data ?? {};
+      return {
+        ok: true,
+        account: {
+          username: user.username,
+          email: user.email,
+          plan: user.isPremium ? "Premium" : "Free",
+          is_premium: Boolean(user.isPremium),
+          premium_expires_at: user.premiumUntil,
+        },
+      };
+    }
+
+    // premiumize
+    const upstream = await fetch("https://www.premiumize.me/api/account/info", {
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    });
+    const payload = parseJsonLoose(await upstream.text());
+    if (!upstream.ok || payload?.status !== "success") {
+      return {
+        ok: false,
+        status: upstream.status === 401 ? 401 : 400,
+        error: String(payload?.message || `Premiumize rejected the key (HTTP ${upstream.status})`),
+      };
+    }
+    const premiumUntil = Number(payload?.premium_until) || 0;
+    return {
+      ok: true,
+      account: {
+        customer_id: payload?.customer_id,
+        plan: premiumUntil * 1000 > Date.now() ? "Premium" : "Free",
+        premium_until: premiumUntil || null,
+        limit_used: payload?.limit_used,
+        space_used: payload?.space_used,
+      },
+    };
   } catch (err) {
     const aborted = err?.name === "AbortError";
-    res.status(502).json({
+    return {
       ok: false,
-      error: aborted ? "TorBox request timed out" : "Could not reach TorBox API",
-    });
+      status: 502,
+      error: aborted ? "Debrid provider request timed out" : "Could not reach the debrid provider API",
+    };
   } finally {
     clearTimeout(timer);
   }
+}
+
+app.post("/api/debrid/verify", async (req, res) => {
+  const provider = typeof req.body?.provider === "string" ? req.body.provider.trim().toLowerCase() : "";
+  const apiKey = typeof req.body?.apiKey === "string" ? req.body.apiKey.trim() : "";
+  if (!provider) return res.status(400).json({ ok: false, error: "provider is required" });
+  if (!apiKey) return res.status(400).json({ ok: false, error: "API key is required" });
+
+  const result = await verifyDebridKey(provider, apiKey);
+  if (!result.ok) {
+    return res.status(result.status || 400).json({ ok: false, error: result.error });
+  }
+  res.json({ ok: true, provider, account: result.account });
+});
+
+// Backwards-compatible TorBox route.
+app.post("/api/torbox/verify", async (req, res) => {
+  const apiKey = typeof req.body?.apiKey === "string" ? req.body.apiKey.trim() : "";
+  if (!apiKey) return res.status(400).json({ ok: false, error: "API key is required" });
+  const result = await verifyDebridKey("torbox", apiKey);
+  if (!result.ok) {
+    return res.status(result.status || 400).json({ ok: false, error: result.error });
+  }
+  res.json({ ok: true, account: result.account });
 });
 
 /* ------------------------------------------------------------------ */
@@ -427,6 +542,160 @@ app.post("/api/seanime/config", async (req, res) => {
     res.json({ ok: true, data: result.json?.data ?? true });
   } catch (err) {
     res.status(502).json({ error: err?.name === "AbortError" ? "Seanime config save timed out" : "Could not reach Seanime server" });
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/*  Seanime Debrid settings proxy                                      */
+/* ------------------------------------------------------------------ */
+
+function maskSecret(value) {
+  const s = String(value || "");
+  if (!s) return "";
+  return s.length > 8 ? `${s.slice(0, 4)}••••••••${s.slice(-4)}` : "••••••••";
+}
+
+function publicDebridSettings(raw) {
+  const providerRaw = String(raw?.provider || "").toLowerCase();
+  const provider = DEBRID_PROVIDERS.includes(providerRaw) ? providerRaw : "";
+  const key = String(raw?.apiKey || "");
+  return {
+    exists: true,
+    enabled: Boolean(raw?.enabled),
+    provider,
+    hasApiKey: Boolean(key),
+    maskedKey: maskSecret(key),
+    includeDebridStreamInLibrary: Boolean(raw?.includeDebridStreamInLibrary),
+    streamAutoSelect: Boolean(raw?.streamAutoSelect),
+    streamPreferredResolution: String(raw?.streamPreferredResolution || ""),
+  };
+}
+
+async function fetchSeanimeDebridRaw() {
+  const result = await seanimeRequest("/api/v1/debrid/settings");
+  if (result.ok && result.json?.data) return { ok: true, raw: result.json.data };
+  const errMsg = String(result.json?.error || result.json?.message || "");
+  if (result.status === 404 || /not found/i.test(errMsg)) return { ok: true, raw: null };
+  return { ok: false, status: result.status || 502, error: errMsg || "Could not read Seanime debrid settings" };
+}
+
+app.get("/api/seanime/debrid", async (_req, res) => {
+  try {
+    const found = await fetchSeanimeDebridRaw();
+    if (!found.ok) return res.status(found.status).json({ error: found.error });
+    if (!found.raw) {
+      return res.json({
+        ok: true,
+        exists: false,
+        settings: {
+          exists: false,
+          enabled: false,
+          provider: "",
+          hasApiKey: false,
+          maskedKey: "",
+          includeDebridStreamInLibrary: false,
+          streamAutoSelect: false,
+          streamPreferredResolution: "",
+        },
+      });
+    }
+    res.json({ ok: true, exists: true, settings: publicDebridSettings(found.raw) });
+  } catch (err) {
+    res.status(502).json({
+      error: err?.name === "AbortError" ? "Seanime request timed out" : "Could not reach Seanime server",
+    });
+  }
+});
+
+app.post("/api/seanime/debrid", async (req, res) => {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const provider = typeof body.provider === "string" ? body.provider.trim().toLowerCase() : "";
+  if (provider && !DEBRID_PROVIDERS.includes(provider)) {
+    return res.status(400).json({ error: "Choose a valid debrid provider" });
+  }
+
+  try {
+    const found = await fetchSeanimeDebridRaw();
+    if (!found.ok) return res.status(found.status).json({ error: found.error });
+    const current = found.raw || {};
+
+    const requestedProvider =
+      body.provider !== undefined ? provider : String(current.provider || "").toLowerCase();
+    if (requestedProvider && !DEBRID_PROVIDERS.includes(requestedProvider) && requestedProvider !== "dummy") {
+      return res.status(400).json({ error: "Choose a valid debrid provider" });
+    }
+
+    const newKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+    const clearKey = Boolean(body.clearKey);
+    let key = String(current.apiKey || "");
+    if (clearKey) key = "";
+    else if (newKey) key = newKey;
+
+    const enabled = body.enabled !== undefined ? Boolean(body.enabled) : Boolean(current.enabled);
+    if (enabled && !requestedProvider) {
+      return res.status(400).json({ error: "Choose a debrid provider before enabling debrid" });
+    }
+    if (enabled && !key) {
+      return res.status(400).json({ error: "An API key is required for this debrid provider" });
+    }
+
+    const settings = {
+      ...current,
+      id: current.id || 1,
+      enabled,
+      provider: requestedProvider,
+      apiKey: key,
+      includeDebridStreamInLibrary:
+        body.includeDebridStreamInLibrary !== undefined
+          ? Boolean(body.includeDebridStreamInLibrary)
+          : Boolean(current.includeDebridStreamInLibrary),
+      streamAutoSelect:
+        body.streamAutoSelect !== undefined
+          ? Boolean(body.streamAutoSelect)
+          : Boolean(current.streamAutoSelect),
+      streamPreferredResolution:
+        body.streamPreferredResolution !== undefined
+          ? String(body.streamPreferredResolution || "")
+          : String(current.streamPreferredResolution || ""),
+    };
+    if (!settings.createdAt) settings.createdAt = new Date().toISOString();
+
+    const result = await seanimeRequest("/api/v1/debrid/settings", {
+      method: "PATCH",
+      body: { settings },
+    });
+    if (!result.ok) {
+      return res
+        .status(result.status || 502)
+        .json(seanimeError(result, "Seanime rejected the debrid settings"));
+    }
+    const saved = result.json?.data || settings;
+    res.json({ ok: true, exists: true, settings: publicDebridSettings(saved) });
+  } catch (err) {
+    res.status(502).json({
+      error: err?.name === "AbortError" ? "Seanime debrid save timed out" : "Could not reach Seanime server",
+    });
+  }
+});
+
+// Verify the key already stored inside Seanime without exposing it to the browser.
+app.post("/api/seanime/debrid/verify-saved", async (_req, res) => {
+  try {
+    const found = await fetchSeanimeDebridRaw();
+    if (!found.ok) return res.status(found.status).json({ error: found.error });
+    const raw = found.raw;
+    if (!raw || !raw.provider || !raw.apiKey) {
+      return res.status(400).json({ error: "No debrid provider and key are configured in Seanime" });
+    }
+    const result = await verifyDebridKey(raw.provider, raw.apiKey);
+    if (!result.ok) {
+      return res.status(result.status || 400).json({ error: result.error });
+    }
+    res.json({ ok: true, provider: raw.provider, account: result.account });
+  } catch (err) {
+    res.status(502).json({
+      error: err?.name === "AbortError" ? "Seanime request timed out" : "Could not reach Seanime server",
+    });
   }
 });
 
