@@ -161,10 +161,17 @@ app.get("/api/extensions", async (_req, res) => {
 
   const extensions = [];
   const errors = [];
+  const seenIds = new Set();
   results.forEach((r, i) => {
     const entry = [...builtin, ...user][i];
-    if (r.status === "fulfilled") extensions.push(r.value);
-    else errors.push({ url: entry.url, error: r.reason?.message || String(r.reason) });
+    if (r.status === "fulfilled") {
+      // Built-ins win over a user-added copy of the same extension ID.
+      if (seenIds.has(r.value.id)) return;
+      seenIds.add(r.value.id);
+      extensions.push(r.value);
+    } else {
+      errors.push({ url: entry.url, error: r.reason?.message || String(r.reason) });
+    }
   });
 
   res.json({ extensions, errors });
@@ -372,7 +379,7 @@ function seanimeOrigin() {
   }
 }
 
-async function seanimeRequest(pathname, { method = "GET", body, timeout = 25000 } = {}) {
+async function seanimeRequest(pathname, { method = "GET", body, timeout = 25000, clientId } = {}) {
   const origin = seanimeOrigin();
   const headers = {
     Accept: "application/json",
@@ -382,6 +389,7 @@ async function seanimeRequest(pathname, { method = "GET", body, timeout = 25000 
     Referer: `${origin}/`,
   };
   if (SEANIME_TOKEN) headers["X-Seanime-Token"] = SEANIME_TOKEN;
+  if (clientId) headers["X-Seanime-Client-Id"] = clientId;
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
   const controller = new AbortController();
@@ -448,15 +456,20 @@ app.get("/api/seanime/extensions", async (_req, res) => {
     if (!result.ok) return res.status(result.status || 502).json(seanimeError(result, "Could not list Seanime extensions"));
     const d = result.json?.data || {};
     const slim = (list) =>
-      (list || []).map((e) => ({
-        id: e.id,
-        name: e.name,
-        version: e.version,
-        type: e.type,
-        author: e.author,
-        manifestURI: e.manifestURI,
-        description: e.description,
-      }));
+      (list || []).map((item) => {
+        const e = item?.extension || item || {};
+        return {
+          id: e.id || item?.id,
+          code: item?.code,
+          reason: item?.reason,
+          name: e.name,
+          version: e.version,
+          type: e.type,
+          author: e.author,
+          manifestURI: e.manifestURI,
+          description: e.description,
+        };
+      });
     res.json({
       extensions: slim(d.extensions),
       disabled: slim(d.disabledExtensions),
@@ -467,19 +480,115 @@ app.get("/api/seanime/extensions", async (_req, res) => {
   }
 });
 
+// Plugins with permission scopes (anilist, storage, ...) stay unloaded in
+// Seanime until the user grants them from the extension page. That grant is a
+// WebSocket challenge: request it for a client ID, receive a one-time code on
+// that client's /events socket, then submit the code. We run that handshake
+// server-side so installing a plugin from Anime Market loads it right away.
+async function grantSeanimePluginPermissions(pluginId) {
+  const origin = seanimeOrigin();
+  const clientId = `anime-market-${crypto.randomBytes(8).toString("hex")}`;
+  const wsUrl = new URL("/events", origin.replace(/^http/, "ws"));
+  wsUrl.searchParams.set("id", clientId);
+  wsUrl.searchParams.set("platform", "web");
+  if (SEANIME_TOKEN) wsUrl.searchParams.set("token", SEANIME_TOKEN);
+
+  const ws = new WebSocket(wsUrl);
+  let resolveCode;
+  const codePromise = new Promise((resolve) => (resolveCode = resolve));
+  ws.addEventListener("message", (ev) => {
+    try {
+      const msg = JSON.parse(String(ev.data));
+      if (
+        msg?.type === "grant-plugin-permission-check" &&
+        typeof msg.payload === "string" &&
+        msg.payload.startsWith(`${pluginId}$$$`)
+      ) {
+        resolveCode(msg.payload);
+      }
+    } catch {
+      /* ignore non-JSON frames */
+    }
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Seanime websocket timed out")), 5000);
+      ws.addEventListener(
+        "open",
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true }
+      );
+      ws.addEventListener(
+        "error",
+        () => {
+          clearTimeout(timer);
+          reject(new Error("Could not connect to Seanime events socket"));
+        },
+        { once: true }
+      );
+    });
+
+    const first = await seanimeRequest("/api/v1/extensions/plugin-permissions/grant", {
+      method: "POST",
+      body: { id: pluginId, clientId: "" },
+      clientId,
+      timeout: 10000,
+    });
+    if (!first.ok) return { ok: false, status: first.status, error: seanimeError(first, "Could not request plugin permissions").error };
+
+    const code = await Promise.race([
+      codePromise,
+      new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
+    ]);
+    if (!code) return { ok: false, status: 502, error: "Seanime did not send a permission challenge" };
+
+    const token = String(code).split("$$$")[1];
+    const second = await seanimeRequest("/api/v1/extensions/plugin-permissions/grant", {
+      method: "POST",
+      body: { id: pluginId, clientId: `CODE:${token}` },
+      clientId,
+      timeout: 10000,
+    });
+    if (!second.ok) return { ok: false, status: second.status, error: seanimeError(second, "Seanime could not grant permissions").error };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, status: 502, error: err?.message || "Could not grant plugin permissions" };
+  } finally {
+    try {
+      ws.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+app.post("/api/seanime/grant-permissions", async (req, res) => {
+  const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
+  if (!id) return res.status(400).json({ error: "id is required" });
+  const granted = await grantSeanimePluginPermissions(id);
+  if (!granted.ok) return res.status(granted.status || 502).json({ error: granted.error || "Could not grant plugin permissions" });
+  res.json({ ok: true });
+});
+
 app.post("/api/seanime/install", async (req, res) => {
   const manifestURI = typeof req.body?.manifestURI === "string" ? req.body.manifestURI.trim() : "";
   const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
   try {
     let target = manifestURI;
+    let manifest = null;
     if (!target && id) {
       // Install by extension id: look up its manifestURI in our catalog.
-      const entry = [...BUILTIN_MANIFESTS, ...readUserManifests()];
+      const entry = [...readCatalogManifests(), ...readUserManifests()];
       for (const url of entry) {
         try {
           const m = await fetchManifest(url);
           if (m.id === id) {
             target = url;
+            manifest = m;
             break;
           }
         } catch {
@@ -488,12 +597,27 @@ app.post("/api/seanime/install", async (req, res) => {
       }
     }
     if (!target) return res.status(400).json({ error: "manifestURI or id is required" });
+    if (!manifest) {
+      try {
+        manifest = await fetchManifest(target);
+      } catch {
+        /* install may still succeed; permissions grant checked by type below */
+      }
+    }
     const result = await seanimeRequest("/api/v1/extensions/external/install", {
       method: "POST",
       body: { manifestUri: target },
     });
     if (!result.ok) return res.status(result.status || 502).json(seanimeError(result, "Seanime could not install this extension"));
-    res.json({ ok: true, data: result.json?.data ?? true });
+
+    let granted = false;
+    let grantError = "";
+    if (manifest?.type === "plugin") {
+      const grant = await grantSeanimePluginPermissions(manifest.id);
+      granted = grant.ok;
+      if (!grant.ok) grantError = grant.error || "Could not grant plugin permissions";
+    }
+    res.json({ ok: true, data: result.json?.data ?? true, granted, grantError });
   } catch (err) {
     res.status(502).json({ error: err?.name === "AbortError" ? "Seanime install timed out" : "Could not reach Seanime server" });
   }

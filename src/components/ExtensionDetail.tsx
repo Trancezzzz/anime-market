@@ -9,8 +9,10 @@ interface Props {
   config: ExtensionConfig;
   serverConnected?: boolean;
   busy?: boolean;
+  permissionsPending?: boolean;
   onClose: () => void;
   onToggleInstall: () => void | Promise<void>;
+  onGrantPermissions?: () => void | Promise<void>;
   onSaveConfig: (values: ExtensionConfig) => Promise<{ ok: boolean; error?: string }> | void;
   onRemove?: () => void;
   onToast: (msg: string) => void;
@@ -59,8 +61,10 @@ export function ExtensionDetail({
   config,
   serverConnected = false,
   busy = false,
+  permissionsPending = false,
   onClose,
   onToggleInstall,
+  onGrantPermissions,
   onSaveConfig,
   onRemove,
   onToast,
@@ -160,6 +164,25 @@ export function ExtensionDetail({
         </header>
 
         <p className="detail-desc">{ext.description || "No description provided."}</p>
+
+        {permissionsPending && (
+          <div className="detail-section" style={{ borderColor: "#f5c542", background: "rgba(245,197,66,0.08)" }}>
+            <div className="section-head">
+              <h4>Permissions required</h4>
+            </div>
+            <p className="detail-config-hint" style={{ marginTop: 0 }}>
+              Seanime keeps this plugin unloaded until its AniList + storage permissions are granted.
+              Grant them here so the plugin shows up under Plugins and loads its settings.
+            </p>
+            {onGrantPermissions && (
+              <div className="detail-form-actions">
+                <button className="btn btn-primary" onClick={onGrantPermissions} disabled={busy}>
+                  {busy ? "Granting…" : "Grant permissions"}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="detail-links">
           <button

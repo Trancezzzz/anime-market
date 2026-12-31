@@ -16,6 +16,7 @@ import {
   loadCatalog,
   removeExtension as apiRemoveExtension,
   saveSeanimeDebrid,
+  seanimeGrantPermissions,
   seanimeInstall,
   seanimeSaveConfig,
   seanimeUninstall,
@@ -83,6 +84,7 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [seanime, setSeanime] = useState<SeanimeStatus | null>(null);
   const [seanimeBusy, setSeanimeBusy] = useState<string | null>(null);
+  const [pendingPermissions, setPendingPermissions] = useState<Record<string, boolean>>({});
   const toastId = useRef(0);
 
   const toast = useCallback((text: string) => {
@@ -122,10 +124,16 @@ export default function App() {
         for (const e of remote.extensions) next[e.id] = true;
         setInstalled(next);
         store.setInstalled(next);
+        const pending: Record<string, boolean> = {};
+        for (const e of remote.invalid) {
+          if (e.code === "plugin_permissions_not_granted") pending[e.id] = true;
+        }
+        setPendingPermissions(pending);
       }
       if (announce) toast(`Connected to Seanime ${status.version || ""}`.trim());
       return status;
     }
+    setPendingPermissions({});
     if (announce) toast(status.error || "Seanime server not reachable");
     return status;
   }, [toast]);
@@ -151,7 +159,26 @@ export default function App() {
         store.setInstalled(next);
         return next;
       });
-      toast(wasInstalled ? "Uninstalled from Seanime" : "Installed in Seanime");
+      if (wasInstalled) {
+        setPendingPermissions((prev) => {
+          if (!prev[id]) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        toast("Uninstalled from Seanime");
+      } else if (result.granted === false) {
+        setPendingPermissions((prev) => ({ ...prev, [id]: true }));
+        toast(`Installed in Seanime — grant permissions to load it${result.grantError ? ` (${result.grantError})` : ""}`);
+      } else {
+        setPendingPermissions((prev) => {
+          if (!prev[id]) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        toast("Installed in Seanime");
+      }
       return;
     }
 
@@ -161,6 +188,23 @@ export default function App() {
       toast(next[id] ? "Marked as installed" : "Marked as not installed");
       return next;
     });
+  }
+
+  async function grantPermissions(id: string) {
+    setSeanimeBusy(id);
+    const result = await seanimeGrantPermissions(id);
+    setSeanimeBusy(null);
+    if (!result.ok) {
+      toast(result.error || "Could not grant plugin permissions");
+      return;
+    }
+    setPendingPermissions((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    toast("Permissions granted — plugin loaded in Seanime");
   }
 
   async function saveConfig(id: string, values: ExtensionConfig): Promise<{ ok: boolean; error?: string }> {
@@ -1000,8 +1044,10 @@ export default function App() {
           config={configs[detailExt.id] || {}}
           serverConnected={Boolean(seanime?.reachable)}
           busy={seanimeBusy === detailExt.id}
+          permissionsPending={Boolean(pendingPermissions[detailExt.id])}
           onClose={() => setDetailId(null)}
           onToggleInstall={() => toggleInstall(detailExt.id)}
+          onGrantPermissions={() => grantPermissions(detailExt.id)}
           onSaveConfig={(values) => saveConfig(detailExt.id, values)}
           onRemove={() => removeExtension(detailExt)}
           onToast={toast}

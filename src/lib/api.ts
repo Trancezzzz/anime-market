@@ -329,6 +329,8 @@ export interface SeanimeExtension {
   author?: string;
   manifestURI?: string;
   description?: string;
+  code?: string;
+  reason?: string;
 }
 
 export interface SeanimeInstalled {
@@ -391,6 +393,8 @@ export async function getSeanimeInstalled(): Promise<SeanimeInstalled | null> {
 export interface SeanimeActionResult {
   ok: boolean;
   error?: string;
+  granted?: boolean;
+  grantError?: string;
 }
 
 export async function seanimeInstall(id: string): Promise<SeanimeActionResult> {
@@ -402,6 +406,21 @@ export async function seanimeInstall(id: string): Promise<SeanimeActionResult> {
     });
     if (data.__nonJson) return { ok: false, error: "Local server proxy unavailable" };
     if (!data.__ok) return { ok: false, error: data.error || "Seanime could not install this extension" };
+    return { ok: true, granted: data.granted, grantError: data.grantError };
+  } catch {
+    return { ok: false, error: "Could not reach local server" };
+  }
+}
+
+export async function seanimeGrantPermissions(id: string): Promise<SeanimeActionResult> {
+  try {
+    const data = await jsonFetch(`${BASE}api/seanime/grant-permissions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    if (data.__nonJson) return { ok: false, error: "Local server proxy unavailable" };
+    if (!data.__ok) return { ok: false, error: data.error || "Seanime could not grant plugin permissions" };
     return { ok: true };
   } catch {
     return { ok: false, error: "Could not reach local server" };
