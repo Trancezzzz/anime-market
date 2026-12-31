@@ -232,6 +232,17 @@ app.post("/api/torbox/verify", async (req, res) => {
 });
 
 /* ------------------------------------------------------------------ */
+/*  Seanime catalogs (marketplace.json / repository.json)              */
+/* ------------------------------------------------------------------ */
+
+for (const file of ["marketplace.json", "repository.json"]) {
+  const filePath = path.join(__dirname, file);
+  app.get(`/${file}`, (_req, res) => {
+    res.type("application/json").sendFile(filePath);
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /*  Frontend                                                           */
 /* ------------------------------------------------------------------ */
 

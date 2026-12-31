@@ -1,0 +1,28 @@
+[
+  {
+    "id": "nyaa",
+    "name": "Nyaa",
+    "version": "2.1.0",
+    "description": "Nyaa provider for english-translated torrents. Low-accuracy for auto-select.",
+    "author": "Island",
+    "manifestURI": "https://island.clap.ing/api/extensions/anime-torrent-providers/nyaa/nyaa.json",
+    "icon": "https://island.clap.ing/api/extensions/icons/nyaa.png",
+    "type": "anime-torrent-provider",
+    "language": "typescript",
+    "lang": "multi",
+    "website": "https://github.com/Trancezzzz/anime-market"
+  },
+  {
+    "id": "animetosho-new",
+    "name": "AnimeTosho (NEW)",
+    "version": "2.5.3",
+    "description": "Integrates Anime Tosho (NEW) as a torrent streaming provider for Seanime.",
+    "author": "Faddix, Island",
+    "manifestURI": "https://raw.githubusercontent.com/faddix/seanime-animetosho-new/main/animetosho-new.json",
+    "icon": "https://raw.githubusercontent.com/faddix/seanime-animetosho-new/main/src/animetosho-new-logo.png",
+    "type": "anime-torrent-provider",
+    "language": "typescript",
+    "lang": "multi",
+    "website": "https://github.com/Trancezzzz/anime-market"
+  }
+]

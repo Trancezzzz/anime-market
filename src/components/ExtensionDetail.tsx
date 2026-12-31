@@ -21,18 +21,32 @@ function optionLabel(o: { value: string; label?: string } | string) {
   return typeof o === "string" ? o : o.label || o.value;
 }
 
-function defaultFor(field: ConfigField): string | number | boolean {
-  if (field.default !== undefined) return field.default;
-  if (field.type === "boolean" || field.type === "bool" || field.type === "checkbox") return false;
-  if (field.type === "number") return 0;
-  if (field.type === "select" && field.options?.length) return optionValue(field.options[0]);
+// Seanime stores every user-config value as a string and supports three field
+// types: "text", "switch" and "select" (see internal/extension/extension.go).
+function fieldKind(field: ConfigField): "text" | "switch" | "select" {
+  const t = String(field.type || "text").toLowerCase();
+  if (t === "switch" || t === "boolean" || t === "bool" || t === "checkbox") return "switch";
+  if (t === "select") return "select";
+  return "text";
+}
+
+function defaultFor(field: ConfigField): string {
+  const kind = fieldKind(field);
+  if (kind === "switch") {
+    if (typeof field.default === "boolean") return String(field.default);
+    const d = String(field.default ?? "false").toLowerCase();
+    return d === "true" || d === "1" ? "true" : "false";
+  }
+  if (field.default !== undefined && field.default !== null) return String(field.default);
+  if (kind === "select" && field.options?.length) return optionValue(field.options[0]);
   return "";
 }
 
 function buildInitialConfig(ext: Extension, saved: ExtensionConfig): ExtensionConfig {
   const out: ExtensionConfig = {};
   for (const f of ext.userConfig.fields) {
-    out[f.name] = saved[f.name] !== undefined ? saved[f.name] : defaultFor(f);
+    const fromSaved = saved[f.name];
+    out[f.name] = fromSaved !== undefined && fromSaved !== null ? String(fromSaved) : defaultFor(f);
   }
   return out;
 }
@@ -60,19 +74,22 @@ export function ExtensionDetail({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const configVersion = Number(ext.userConfig.version ?? 1) || 1;
+
+  // Matches the body Seanime's POST /api/v1/extensions/user-config expects:
+  // { id, version, values: { [fieldName]: string } }
   const exportPayload = useMemo(
     () =>
       JSON.stringify(
         {
           id: ext.id,
-          manifestURI: ext.manifestURI,
-          payloadURI: ext.payloadURI,
-          config: values,
+          version: configVersion,
+          values,
         },
         null,
         2
       ),
-    [ext, values]
+    [ext.id, configVersion, values]
   );
 
   async function copy(text: string, label: string) {
@@ -100,7 +117,7 @@ export function ExtensionDetail({
     onToast("Configuration saved");
   }
 
-  function set(name: string, value: string | number | boolean) {
+  function set(name: string, value: string) {
     setValues((v) => ({ ...v, [name]: value }));
   }
 
@@ -158,7 +175,7 @@ export function ExtensionDetail({
             <h4>Configuration</h4>
             <span className="muted">
               {fields.length
-                ? `${fields.length} field${fields.length === 1 ? "" : "s"}`
+                ? `${fields.length} field${fields.length === 1 ? "" : "s"} · version ${configVersion}`
                 : "No user config required"}
             </span>
           </div>
@@ -172,15 +189,16 @@ export function ExtensionDetail({
               {fields.map((f) => {
                 const val = values[f.name] ?? defaultFor(f);
                 const label = f.label || f.name;
-                const kind = f.type === "bool" || f.type === "checkbox" ? "boolean" : f.type;
+                const kind = fieldKind(f);
 
-                if (kind === "boolean") {
+                if (kind === "switch") {
+                  const on = val === "true";
                   return (
                     <label key={f.name} className="field field-switch">
                       <input
                         type="checkbox"
-                        checked={Boolean(val)}
-                        onChange={(e) => set(f.name, e.target.checked)}
+                        checked={on}
+                        onChange={(e) => set(f.name, e.target.checked ? "true" : "false")}
                       />
                       <span className="switch-ui" aria-hidden="true" />
                       <span className="field-label">{label}</span>
@@ -192,7 +210,7 @@ export function ExtensionDetail({
                   return (
                     <label key={f.name} className="field">
                       <span className="field-label">{label}</span>
-                      <select value={String(val)} onChange={(e) => set(f.name, e.target.value)}>
+                      <select value={val} onChange={(e) => set(f.name, e.target.value)}>
                         {(f.options || []).map((o) => (
                           <option key={optionValue(o)} value={optionValue(o)}>
                             {optionLabel(o)}
@@ -203,25 +221,12 @@ export function ExtensionDetail({
                   );
                 }
 
-                if (kind === "number") {
-                  return (
-                    <label key={f.name} className="field">
-                      <span className="field-label">{label}</span>
-                      <input
-                        type="number"
-                        value={Number(val)}
-                        onChange={(e) => set(f.name, Number(e.target.value))}
-                      />
-                    </label>
-                  );
-                }
-
                 return (
                   <label key={f.name} className="field">
                     <span className="field-label">{label}</span>
                     <input
                       type="text"
-                      value={String(val)}
+                      value={val}
                       spellCheck={false}
                       onChange={(e) => set(f.name, e.target.value)}
                     />
@@ -232,17 +237,24 @@ export function ExtensionDetail({
           )}
 
           {fields.length > 0 && (
-            <div className="detail-form-actions">
-              <button className="btn btn-primary" onClick={save}>
-                Save configuration
-              </button>
-              <button className="btn btn-ghost" onClick={() => setShowOutput((s) => !s)}>
-                {showOutput ? "Hide JSON" : "View JSON"}
-              </button>
-              <button className="btn btn-ghost" onClick={download}>
-                Download
-              </button>
-            </div>
+            <>
+              <div className="detail-form-actions">
+                <button className="btn btn-primary" onClick={save}>
+                  Save configuration
+                </button>
+                <button className="btn btn-ghost" onClick={() => setShowOutput((s) => !s)}>
+                  {showOutput ? "Hide JSON" : "View JSON"}
+                </button>
+                <button className="btn btn-ghost" onClick={download}>
+                  Download
+                </button>
+              </div>
+              <p className="detail-config-hint">
+                Config values are stored in the same shape Seanime's{" "}
+                <code>POST /api/v1/extensions/user-config</code> expects — copy the same values
+                into the extension's config panel in Seanime after installing it.
+              </p>
+            </>
           )}
 
           {showOutput && <pre className="code-block">{exportPayload}</pre>}
@@ -262,7 +274,7 @@ export function ExtensionDetail({
             className={`btn ${installed ? "btn-installed" : "btn-primary"}`}
             onClick={onToggleInstall}
           >
-            {installed ? "Installed ✓" : "Install extension"}
+            {installed ? "Installed ✓" : "Mark as installed"}
           </button>
         </footer>
       </div>

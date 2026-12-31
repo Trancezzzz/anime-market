@@ -32,6 +32,11 @@ jobs:
           VITE_BASE: /${{ github.event.repository.name }}/
         run: npm run build
 
+      - name: Copy Seanime catalogs into build
+        run: |
+          cp marketplace.json dist/marketplace.json
+          cp repository.json dist/repository.json
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3

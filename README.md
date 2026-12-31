@@ -1,11 +1,11 @@
 # Anime Market — Seanime Extensions Marketplace
 
-A small local marketplace for [Seanime](https://seanime.app) torrent-provider extensions, with a built-in TorBox API key connector.
+A small local marketplace for [Seanime](https://seanime.app) torrent-provider extensions, with a built-in TorBox API key connector. It also publishes the two catalog files Seanime itself can consume.
 
 - **Live (GitHub Pages):** <https://trancezzzz.github.io/anime-market/>
 - **Repo:** <https://github.com/Trancezzzz/anime-market>
-
-> On the static GitHub Pages build, the catalog, config editor and install tracking all work in the browser (manifests are fetched directly — both sources allow CORS). **TorBox key verification** needs the Node backend because TorBox only sends CORS headers to `torbox.app` origins; on Pages the key is saved locally and marked unverified. Run locally (`npm run dev`) or deploy the server for live verification and account details.
+- **Seanime Marketplace URL:** `https://raw.githubusercontent.com/Trancezzzz/anime-market/main/marketplace.json`
+- **Seanime Repository URL:** `https://raw.githubusercontent.com/Trancezzzz/anime-market/main/repository.json`
 
 ## Included listings
 
@@ -16,12 +16,23 @@ A small local marketplace for [Seanime](https://seanime.app) torrent-provider ex
 
 Manifests are fetched live from their source — nothing is bundled or modified.
 
+## How Seanime's marketplace works
+
+- Seanime's **Extensions → Marketplace** tab fetches a marketplace URL and expects a JSON array of extension listing objects (`id`, `name`, `description`, `author`, `manifestURI`, `icon`, `type`, `language`, `lang`, `website`). The default is `marketplace.json` from `5rahim/seanime-extensions`; the URL can be changed in the Marketplace's **Repository URL** dialog and is stored in `localStorage` under `marketplace-url`.
+- Installing a listing calls `POST /api/v1/extensions/external/install` with a `manifestUri`. Seanime fetches that manifest, downloads the TypeScript/JavaScript/Go payload from `payloadURI` (or inline `payload`), validates it, and writes the extension to `<data dir>/extensions/<id>.json`. A manifest needs `id`, `name`, `version`, `language`, `type`, `author` and a payload.
+- **Add Extension → Install from repository** accepts a JSON file `{ "urls": ["<manifest uri>", ...] }` and installs each non-plugin extension found there.
+- Extensions with `userConfig.fields` prompt for values after install. Field types are `text`, `switch` and `select`; every value is stored as a **string** in `{"version": N, "values": {...}}` and posted to `POST /api/v1/extensions/user-config`. Version mismatches invalidate the saved config.
+- **TorBox** is a built-in Seanime debrid provider (configured in Seanime's settings, `https://api.torbox.app/v1/api`, Bearer key). Anime Market's TorBox panel is a separate helper that verifies the key against `/user/me` and shows account details.
+
+> On the static GitHub Pages build, the catalog, config editor and install tracking all work in the browser (manifests are fetched directly — both sources allow CORS). **TorBox key verification** needs the Node backend because TorBox only sends CORS headers to `torbox.app` origins; on Pages the key is saved locally and marked unverified. Run locally (`npm run dev`) or deploy the server for live verification and account details.
+
 ## Features
 
 - **Catalog** with search, type filter, and All / Available / Installed tabs
-- **Dynamic config forms** generated from each manifest's `userConfig.fields` (text, select, number, boolean)
-- **Install tracking** + per-extension config saved in `localStorage`; copy or download config JSON
-- **Add any extension** by manifest URL (validated server-side, persisted to `data/user-extensions.json`)
+- **Dynamic config forms** generated from each manifest's `userConfig.fields` (Seanime's `text` / `switch` / `select`, string values)
+- **Install tracking** + per-extension config saved in `localStorage`; copy or download config JSON in Seanime's `user-config` request shape
+- **Use in Seanime** panel with copyable Marketplace URL and Repository URL
+- **Add any extension** by manifest URL (validated, persisted to `data/user-extensions.json` server-side or `localStorage` on static hosting)
 - **TorBox API key input** — verified against `https://api.torbox.app/v1/api/user/me`, shows account details (plan, expiry, etc.), reveal/hide key, disconnect. The key is stored only in your browser.
 
 ## Run
@@ -48,7 +59,5 @@ Open <http://localhost:5173>.
 | `DELETE` | `/api/extensions` | Remove a user-added extension `{ "manifestURI": "https://..." }` |
 | `POST` | `/api/extensions/refresh` | Clear manifest cache (all or one URL) |
 | `POST` | `/api/torbox/verify` | Verify a TorBox key `{ "apiKey": "..." }` |
-
-## Installing in Seanime
-
-Anime Market is a helper: mark an extension installed here, copy its manifest URL and config JSON from the detail view, then add the manifest URL in Seanime's extension settings and paste in the configuration.
+| `GET` | `/marketplace.json` | Seanime-compatible marketplace catalog |
+| `GET` | `/repository.json` | Seanime-compatible repository (`{ "urls": [...] }`) |

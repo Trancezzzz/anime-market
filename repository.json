@@ -1,0 +1,6 @@
+{
+  "urls": [
+    "https://island.clap.ing/api/extensions/anime-torrent-providers/nyaa/nyaa.json",
+    "https://raw.githubusercontent.com/faddix/seanime-animetosho-new/main/animetosho-new.json"
+  ]
+}

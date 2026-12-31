@@ -30,7 +30,7 @@ export interface Extension {
   builtin: boolean;
 }
 
-export type ExtensionConfig = Record<string, string | number | boolean>;
+export type ExtensionConfig = Record<string, string>;
 
 export interface TorBoxAccount {
   [key: string]: unknown;

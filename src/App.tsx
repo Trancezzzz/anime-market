@@ -9,6 +9,14 @@ import { AddExtensionModal } from "./components/AddExtensionModal";
 
 type Filter = "all" | "installed" | "available";
 
+// Files served from the repo root (raw GitHub + GitHub Pages). These are what
+// Seanime itself consumes: `marketplace.json` for Extensions -> Marketplace and
+// `repository.json` for Add Extension -> Install from repository.
+const SEANIME_MARKETPLACE_URL =
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/main/marketplace.json";
+const SEANIME_REPOSITORY_URL =
+  "https://raw.githubusercontent.com/Trancezzzz/anime-market/main/repository.json";
+
 interface Toast {
   id: number;
   text: string;
@@ -108,6 +116,15 @@ export default function App() {
   async function refreshCatalog() {
     await loadExtensions(true);
     toast("Catalog refreshed");
+  }
+
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`${label} copied`);
+    } catch {
+      toast("Clipboard unavailable");
+    }
   }
 
   /* ----------------------------- torbox ------------------------------ */
@@ -395,25 +412,78 @@ export default function App() {
           )}
         </section>
 
+        <section className="connect">
+          <div className="connect-head">
+            <span className="eyebrow">Use in Seanime</span>
+            <h2>Point Seanime at Anime Market</h2>
+            <p className="muted">
+              Seanime reads any JSON array of extension listings from a URL you give it. These
+              two files live at this repo's root and list the same extensions shown above.
+            </p>
+          </div>
+
+          <div className="connect-grid">
+            <div className="connect-card">
+              <span className="connect-kicker">Marketplace URL</span>
+              <p>
+                In Seanime: <strong>Extensions → Marketplace → source URL</strong> → paste → Save.
+                Anime Market's listings then show up in Seanime's own marketplace tab.
+              </p>
+              <div className="connect-url">
+                <code>{SEANIME_MARKETPLACE_URL}</code>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => copyText(SEANIME_MARKETPLACE_URL, "Marketplace URL")}
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+
+            <div className="connect-card">
+              <span className="connect-kicker">Repository URL</span>
+              <p>
+                In Seanime: <strong>Extensions → Add → Install from repository</strong> → paste.
+                Installs both torrent providers in one go.
+              </p>
+              <div className="connect-url">
+                <code>{SEANIME_REPOSITORY_URL}</code>
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => copyText(SEANIME_REPOSITORY_URL, "Repository URL")}
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section className="how">
           <h2>How installing works</h2>
           <ol className="steps">
             <li>
               <span className="step-n">01</span>
-              <h4>Pick a provider</h4>
-              <p>Open a listing to inspect its manifest URL, version and configurable fields.</p>
+              <h4>Copy a catalog URL</h4>
+              <p>
+                Use the Marketplace URL to browse these listings inside Seanime, or the
+                Repository URL to install both providers at once.
+              </p>
             </li>
             <li>
               <span className="step-n">02</span>
-              <h4>Configure it</h4>
-              <p>Fill in the fields, save them in your browser, and copy or download the JSON.</p>
+              <h4>Seanime installs it</h4>
+              <p>
+                Seanime fetches the manifest and its <code>payloadURI</code> script itself, saves
+                it under its extension folder, and asks for config values when required.
+              </p>
             </li>
             <li>
               <span className="step-n">03</span>
-              <h4>Install in Seanime</h4>
+              <h4>Tune values here first</h4>
               <p>
-                Mark it installed here, then add the manifest URL in Seanime's extension settings
-                and paste your configuration.
+                Open a listing to see its real fields and defaults, copy the values into
+                Seanime's config panel, and keep the JSON as a backup.
               </p>
             </li>
           </ol>
