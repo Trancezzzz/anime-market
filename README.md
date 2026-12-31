@@ -77,7 +77,10 @@ When connected, the UI shows **Connected · vX.Y.Z**, the Installed tab reflects
 
 ### iOS
 
-- **Standalone Seanime Server (Mobile) app on iPhone/iPad:** start the server, open its local web UI / client, then set **Extensions → Marketplace → repository URL** to the Marketplace raw URL above. The catalog loads directly from GitHub — no PC or local backend required.
+- **Standalone Seanime Server (Mobile) app on iPhone/iPad:** start the server → **Extension Marketplace** (profile menu) → gear icon (top right) → paste the **Marketplace** raw URL (`marketplace.json`) into **Marketplace URL** → Save. The app reads this from its own storage and asks the local server to fetch the list. The Marketplace tab only has torrent providers under **Anime Torrents**; Manga / Streaming / Custom stay empty.
+- **Server app's embedded web UI:** open `http://127.0.0.1:43211` → Extensions → Marketplace → **Change repository** → paste the same `marketplace.json` URL. This uses browser `localStorage` and is **separate** from the app's gear setting — set it in whichever UI you browse.
+- **Gotchas:** the Marketplace URL must point to `marketplace.json` (a JSON **array**). `repository.json` is `{ "urls": [...] }` and is only for *Add extension → Install from repository* in the web UI; pasting it into the marketplace URL fails with `failed to unmarshal marketplace extension`, and the mobile app then shows an empty list in every category (including Installed). Clear the field fully before pasting, and check the app's **Logs** screen for `marketplace:` lines if it stays empty.
+- **Tenji:** Tenji has no extensions screen of its own — install providers through the Server app's Extension Marketplace, then Tenji picks them up from the same local server.
 - **PC Seanime server + Tenji on iPhone:** run `npm run dev` on the PC (binds `0.0.0.0`) and open the printed LAN URL in iPhone Safari; installs and config saves are proxied to the PC's Seanime server.
 - **TorBox on iOS:** means nothing extra here — Seanime has TorBox built in under Settings → Debrid (use your API key there). The TorBox panel on the static Pages build only stores the key locally; live verification needs the Node backend.
 
